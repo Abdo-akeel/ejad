@@ -104,16 +104,18 @@ export async function renderPdf(html: string) {
   const { default: puppeteer } = await import("puppeteer-core");
   const executablePath = process.env.CHROME_PATH;
   if (!executablePath) throw new Error("CHROME_PATH غير مضبوط");
-  const browser = await puppeteer.launch({ executablePath, headless: true, args: process.env.PDF_NO_SANDBOX === "1" ? ["--no-sandbox"] : [] });
+  // المهلة طويلة لأن الخوادم الصغيرة تشغّل المتصفح ببطء
+  const timeout = 120_000;
+  const browser = await puppeteer.launch({ executablePath, headless: true, timeout, args: ["--disable-dev-shm-usage", "--disable-gpu", ...(process.env.PDF_NO_SANDBOX === "1" ? ["--no-sandbox"] : [])] });
   try {
     const page = await browser.newPage();
     // الملف مكتفٍ بذاته: لا سكربتات ولا طلبات شبكة من داخل المستند
     await page.setJavaScriptEnabled(false);
     await page.setRequestInterception(true);
     page.on("request", (q) => (/^(data|about):/.test(q.url()) ? q.continue() : q.abort()));
-    await page.setContent(html, { waitUntil: "load" });
+    await page.setContent(html, { waitUntil: "load", timeout });
     await page.evaluateHandle("document.fonts.ready").catch(() => {});
-    return Buffer.from(await page.pdf({ format: "A4", printBackground: true, preferCSSPageSize: true }));
+    return Buffer.from(await page.pdf({ format: "A4", printBackground: true, preferCSSPageSize: true, timeout }));
   } finally {
     await browser.close();
   }

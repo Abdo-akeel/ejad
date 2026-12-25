@@ -720,6 +720,15 @@ model SettlementShare {
 
 // ───────────── الإشعارات والتكاملات ─────────────
 
+/// الصور وملفات PDF حين يكون STORAGE=db. الوضع المعتاد يحفظها على القرص
+model StoredFile {
+  key       String   @id
+  data      Bytes
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@map("stored_files")
+}
+
 model Notification {
   id        String    @id @default(cuid())
   type      String

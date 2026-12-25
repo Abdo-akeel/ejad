@@ -3,9 +3,10 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 import sharp from "sharp";
-import { UserError } from "./db";
+import { db, UserError } from "./db";
 
-/** تخزين محلي خاص. لاستعمال S3 أو R2 استبدل put/get فقط */
+/** تخزين خاص على القرص، أو في القاعدة حين يكون STORAGE=db (استضافة بقرص مؤقت). لاستعمال S3 أو R2 استبدل put/get فقط */
+const inDb = process.env.STORAGE === "db";
 const ROOT = path.resolve(/* turbopackIgnore: true */ process.env.STORAGE_DIR ?? "./storage");
 const safe = (key: string) => {
   if (!/^[a-z]+\/[\w-]+\.(webp|jpg|pdf)$/.test(key)) throw new Error("مفتاح تخزين غير صالح");
@@ -13,11 +14,19 @@ const safe = (key: string) => {
 };
 export async function put(key: string, data: Buffer) {
   const f = safe(key);
+  if (inDb) {
+    const bytes = new Uint8Array(data);
+    await db.storedFile.upsert({ where: { key }, create: { key, data: bytes }, update: { data: bytes } });
+    return key;
+  }
   await mkdir(path.dirname(f), { recursive: true });
   await writeFile(f, data);
   return key;
 }
-export const get = (key: string) => readFile(safe(key));
+export async function get(key: string) {
+  const f = safe(key);
+  return inDb ? Buffer.from((await db.storedFile.findUniqueOrThrow({ where: { key } })).data) : readFile(f);
+}
 
 const MAX = 12 * 1024 * 1024;
 let mark: Promise<Buffer> | undefined;

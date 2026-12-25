@@ -15,6 +15,17 @@
 
 أول مرة تأخذ بضع دقائق وتحتاج إنترنت. بعدها يفتح الموقع على `http://localhost:3000`، وتظهر بيانات الدخول في النافذة نفسها. البيانات محفوظة في `.local`، ومن حذف هذا المجلد يبدأ من جديد. لقاعدة بلا بيانات تجريبية: `npm run local -- --empty` في أول تشغيل. هذا الوضع للتجربة فقط ولا يفتح إلا من الجهاز نفسه.
 
+## نسخة تجريبية مجانية برابط (Render)
+[![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/Abdo-akeel/ejad)
+
+1. اضغط الزر وسجّل الدخول بحساب GitHub.
+2. اكتب كلمات المرور الثلاث التي يطلبها: عبدالرحمن، هيثم، والمكتب التجريبي. اجعلها قوية لأن الرابط عام.
+3. اضغط Apply وانتظر انتهاء البناء. الرابط يظهر أعلى صفحة خدمة `ejad-demo`.
+
+الدخول من `/login`: ‏`abdulrahman@ejad.local` و`haitham@ejad.local`، والمكتب `tripoli@demo.ejad`.
+
+للتجربة فقط: الموقع ينام بعد 15 دقيقة خمول ويستيقظ ببطء، وقاعدة البيانات المجانية تنتهي بعد 30 يوماً. لا تدخل بيانات عملاء حقيقيين. الإعداد في `render.yaml` و`Dockerfile` و`scripts/hosted.mjs`.
+
 ## التشغيل للتطوير
 يحتاج Node 22 وPostgreSQL 16 وChrome أو Chromium.
 
@@ -77,6 +88,7 @@ npm run typecheck && npm test && npm run build && npm run test:http
 | `APP_ENCRYPTION_KEY` | نعم | `openssl rand -hex 32`. تغييره يبطل رموز Meta المحفوظة |
 | `CHROME_PATH` | نعم | لتوليد PDF |
 | `STORAGE_DIR` | نعم | مجلد دائم |
+| `STORAGE` | لا | `db` يحفظ الصور وملفات PDF في القاعدة، لاستضافة بقرص مؤقت |
 | `CRON_SECRET` | للـ cron الخارجي | بدونه يبقى `/api/cron/sla` مغلقاً |
 | `SLA_INTERVAL_MINUTES` | لا | الافتراضي 15. الخادم يفحص المتأخرات بنفسه |
 | `PDF_NO_SANDBOX` | لا | `1` فقط داخل حاوية بصلاحية root |

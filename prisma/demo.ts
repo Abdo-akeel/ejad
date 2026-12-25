@@ -17,7 +17,7 @@ if ((await db.buyerRequest.count()) || (await db.property.count())) {
 }
 const admin = await db.user.findFirst({ where: { role: "admin" } });
 if (!admin) throw new Error("شغّل npm run db:seed أولاً");
-const PASSWORD = "demo-office-2026";
+const PASSWORD = process.env.DEMO_OFFICE_PASSWORD || "demo-office-2026";
 
 const area = async (city: string, name: string) => {
   const a = await db.area.findFirstOrThrow({ where: { name, city: { name: city } } });

@@ -1,0 +1,39 @@
+# نسخة تجريبية مجانية على Render: موقع وقاعدة بيانات. الخطوات في README.
+services:
+  - type: web
+    name: ejad-demo
+    runtime: docker
+    plan: free
+    region: frankfurt
+    healthCheckPath: /icon.png
+    envVars:
+      - key: DATABASE_URL
+        fromDatabase:
+          name: ejad-demo-db
+          property: connectionString
+      - key: APP_ENCRYPTION_KEY
+        generateValue: true
+      - key: CRON_SECRET
+        generateValue: true
+      - key: SEED_ABDULRAHMAN_PASSWORD # تُطلب منك عند الإنشاء
+        sync: false
+      - key: SEED_HAITHAM_PASSWORD
+        sync: false
+      - key: DEMO_OFFICE_PASSWORD
+        sync: false
+      - key: STORAGE # القرص المجاني مؤقت، فالصور في القاعدة
+        value: db
+      - key: DEMO
+        value: "1"
+      - key: TRIAL
+        value: "1"
+      - key: NODE_OPTIONS
+        value: --max-old-space-size=256
+databases:
+  - name: ejad-demo-db
+    plan: free
+    region: frankfurt
+    databaseName: ejad
+    user: ejad
+    postgresMajorVersion: "16"
+    ipAllowList: [] # من داخل Render فقط

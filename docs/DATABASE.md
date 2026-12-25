@@ -8,6 +8,7 @@ PostgreSQL 16. المصدر هو `prisma/schema.prisma`، وملفات SQL ال�
 | `20261226000100_integrity_guards` | توازن القيود، ثبات السجلات، إخفاء عقار المكتب |
 | `20261226000200_libya_regions` | المستوى الجغرافي الأول `regions` وفهارس الربط |
 | `20261226000300_domain_guards` | حدود القيم، الدينار أساساً، الحي يتبع المدينة |
+| `20261226000400_stored_files` | الصور وPDF داخل القاعدة حين يكون `STORAGE=db` |
 
 التطبيق: `npm run db:migrate`. لا تعدّل ملفاً طُبّق، بل أضف ملفاً جديداً.
 
@@ -35,6 +36,7 @@ PostgreSQL 16. المصدر هو `prisma/schema.prisma`، وملفات SQL ال�
 | الإرسال | `dispatch_batches`, `dispatch_items`, `viewings` |
 | المحاسبة | `accounts`, `journal_entries`, `journal_lines`, `invoices`, `vouchers`, `partners`, `settlements`, `settlement_shares` |
 | التنبيه والتكامل | `notifications`, `whatsapp_messages_log`, `meta_events_log` |
+| الملفات | `stored_files` |
 
 ```mermaid
 erDiagram
