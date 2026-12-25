@@ -1,0 +1,104 @@
+import "server-only";
+import { z } from "zod";
+import { db, UserError } from "./db";
+import { audit, notify } from "./audit";
+import { rateOf } from "./settings";
+import { processImage } from "./storage";
+import { parseAmount } from "./accounting";
+import { CATEGORY, LEGAL, PURPOSE, TYPE } from "@/lib/labels";
+import { toLatinDigits } from "@/lib/format";
+
+const keys = <T extends object>(o: T) => Object.keys(o) as [Extract<keyof T, string>, ...Extract<keyof T, string>[]];
+export const zNum = z.preprocess((v) => (typeof v === "string" ? toLatinDigits(v).replace(/[,،\s]/g, "") : v), z.string());
+export const zInt = (min: number, max: number) => zNum.pipe(z.coerce.number<string>().int("أدخل رقماً صحيحاً").min(min, `أقل قيمة ${min}`).max(max, `أعلى قيمة ${max}`));
+export const opt = <T extends z.ZodType>(s: T) => z.preprocess((v) => (v === "" || v == null ? undefined : v), s.optional());
+export const zPurpose = z.enum(keys(PURPOSE), "اختر الغرض");
+export const zCategory = z.enum(keys(CATEGORY), "اختر التصنيف");
+export const zType = z.enum(keys(TYPE), "اختر نوع العقار");
+export const zLegal = z.enum(keys(LEGAL));
+
+export const propertySchema = z.object({
+  purpose: zPurpose,
+  category: zCategory,
+  type: zType,
+  cityId: z.string().min(1, "اختر المدينة"),
+  areaId: z.string().min(1, "اختر المنطقة"),
+  price: zNum.pipe(z.string().min(1, "أدخل السعر")),
+  currency: z.string().min(1),
+  size: zInt(1, 10_000_000),
+  rooms: opt(zInt(0, 200)),
+  bathrooms: opt(zInt(0, 100)),
+  floor: opt(zInt(-5, 100)),
+  legalStatus: opt(zLegal),
+  highlights: opt(z.string().max(300)),
+  description: opt(z.string().max(2000)),
+  exactAddressSecret: opt(z.string().max(500)),
+  ownerContactSecret: opt(z.string().max(500)),
+  amenities: z.array(z.string()).default([]),
+});
+export type PropertyInput = z.infer<typeof propertySchema>;
+
+/** يقرأ الحقول من النموذج، ويرمي أول خطأ برسالة مفهومة */
+export function parse<S extends z.ZodType>(schema: S, data: unknown): z.infer<S> {
+  const r = schema.safeParse(data);
+  if (!r.success) throw new UserError(r.error.issues[0].message);
+  return r.data;
+}
+export async function assertArea(cityId: string, areaIds: string[]) {
+  const ids = [...new Set(areaIds)];
+  if ((await db.area.count({ where: { cityId, id: { in: ids }, active: true, city: { active: true } } })) !== ids.length) throw new UserError("المنطقة لا تتبع المدينة المختارة.");
+}
+
+/** النص العام يصل إلى العميل، فلا يحمل رقم هاتف */
+function assertNoPhone(...texts: (string | undefined)[]) {
+  if (LEAK.test(toLatinDigits(texts.map((t) => t ?? "").join("\n")))) throw new UserError("الوصف يظهر للعميل. احذف منه أرقام الهواتف وضعها في الخانة السرية.");
+}
+export const propertyPatch = propertySchema.pick({ price: true, currency: true, highlights: true, description: true, exactAddressSecret: true, ownerContactSecret: true });
+/** تصحيح السعر والنصوص. العروض المرسلة سابقاً تبقى بلقطة سعرها */
+export async function updateProperty(userId: string, id: string, i: z.infer<typeof propertyPatch>) {
+  assertNoPhone(i.highlights, i.description);
+  const price = parseAmount(i.price);
+  const old = await db.property.findUniqueOrThrow({ where: { id }, select: { price: true, currency: true } });
+  const repriced = !old.price.eq(price) || old.currency !== i.currency;
+  await db.property.update({
+    where: { id },
+    data: { highlights: i.highlights ?? null, description: i.description ?? null, exactAddressSecret: i.exactAddressSecret ?? null, ownerContactSecret: i.ownerContactSecret ?? null, ...(repriced && { price, currency: i.currency, fxRateSnapshot: await rateOf(i.currency) }) },
+  });
+  await audit(userId, "property.update", "property", id, repriced ? { from: `${old.price} ${old.currency}`, to: `${price} ${i.currency}` } : undefined);
+}
+
+const LEAK = /(?:\+?\d[\s-]?){8,}/;
+export async function createProperty(actor: { userId: string; officeId: string | null }, input: PropertyInput, files: File[]) {
+  const images = files.filter((f) => f.size > 0);
+  if (images.length > 12) throw new UserError("الحد الأقصى 12 صورة لكل عقار.");
+  await assertArea(input.cityId, [input.areaId]);
+  assertNoPhone(input.highlights, input.description);
+  const price = parseAmount(input.price);
+  const fx = await rateOf(input.currency);
+  const stored: Awaited<ReturnType<typeof processImage>>[] = [];
+  for (const f of images) stored.push(await processImage(Buffer.from(await f.arrayBuffer())));
+
+  return db.$transaction(async (tx) => {
+    const prefix = input.purpose === "sale" ? "S" : "L";
+    const seq = await tx.codeSequence.upsert({ where: { prefix }, create: { prefix, last: 1 }, update: { last: { increment: 1 } } });
+    const code = `${prefix}-${String(seq.last).padStart(3, "0")}`;
+    const { amenities, price: _p, ...rest } = input;
+    const p = await tx.property.create({
+      data: {
+        ...rest,
+        code,
+        price,
+        fxRateSnapshot: fx,
+        createdById: actor.userId,
+        officeId: actor.officeId,
+        status: "internal_matching",
+        reviewedAt: actor.officeId ? null : new Date(),
+        amenities: { create: [...new Set(amenities)].map((amenityKey) => ({ amenityKey })) },
+        images: { create: stored.map((s, sort) => ({ ...s, sort })) },
+      },
+    });
+    await audit(actor.userId, "property.create", "property", p.id, { code }, tx);
+    if (actor.officeId) await notify({ type: "property", title: `عقار جديد للمراجعة ${code}`, body: "رفعه مكتب شريك وينتظر مراجعة الصور والوصف.", href: `/admin/properties/${p.id}` }, tx);
+    return p;
+  });
+}

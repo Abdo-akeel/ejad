@@ -1,0 +1,50 @@
+@import "tailwindcss";
+@import "./brand-fonts.css";
+
+/* رموز الهوية من دليل إيجاد. لا تُكتب الألوان بأكوادها داخل المكوّنات */
+@theme {
+  --color-olive: #46513b;
+  --color-olive-deep: #363f2d;
+  --color-olive-soft: #e6e9e0;
+  --color-ink: #222624;
+  --color-muted: #5c625d;
+  --color-sand: #d8cec0;
+  --color-warm: #f7f4ee;
+  --color-alert: #8f3a22;
+  --color-alert-soft: #f6e8e2;
+  --font-sans: var(--brand-font);
+  --radius-card: 10px;
+}
+
+@layer base {
+  html { color: var(--color-ink); background: #fff; scroll-behavior: smooth; }
+  body { font-family: var(--brand-font); line-height: 1.75; min-height: 100dvh; }
+  h1, h2, h3 { line-height: 1.4; font-weight: 700; text-wrap: balance; }
+  a, button, input, select, textarea, summary { -webkit-tap-highlight-color: transparent; }
+  :focus-visible { outline: 2px solid var(--color-olive); outline-offset: 2px; }
+  button:not(:disabled), summary, select { cursor: pointer; }
+  ::selection { background: var(--color-sand); }
+}
+
+@layer components {
+  .btn { @apply inline-flex min-h-11 items-center justify-center gap-2 rounded-lg px-5 py-2 text-center font-semibold whitespace-nowrap transition-colors duration-200 disabled:opacity-50; }
+  .btn-primary { @apply bg-olive text-white hover:bg-olive-deep; }
+  .btn-ghost { @apply border border-olive/40 text-olive hover:border-olive hover:bg-olive-soft; }
+  .btn-danger { @apply border border-alert/40 text-alert hover:bg-alert-soft; }
+  .btn-sm { @apply min-h-9 px-3 py-1 text-sm; }
+  .card { @apply rounded-(--radius-card) border border-sand bg-white p-5; }
+  .field { @apply block min-h-11 w-full min-w-0 rounded-lg border border-muted/45 bg-white px-3 py-2 text-ink focus:border-olive focus:outline-2 focus:outline-offset-0 focus:outline-olive/35; }
+  .label { @apply mb-1 block text-sm font-semibold; }
+  .link { @apply font-semibold text-olive underline decoration-sand decoration-2 underline-offset-4 hover:decoration-olive; }
+  .table { @apply w-full text-sm; }
+  .table th { @apply bg-olive px-3 py-2 text-start font-semibold whitespace-nowrap text-white; }
+  .table td { @apply border-b border-sand px-3 py-2.5 align-top; }
+  .chip { @apply inline-flex min-h-11 cursor-pointer items-center rounded-lg border border-muted/45 bg-white px-4 py-1.5 select-none has-checked:border-olive has-checked:bg-olive has-checked:text-white has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-olive; }
+  .num { direction: ltr; unicode-bidi: isolate; font-variant-numeric: tabular-nums; }
+  .shell { @apply mx-auto w-full max-w-6xl px-4 sm:px-6; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+  *, *::before, *::after { transition-duration: 0.01ms !important; animation-duration: 0.01ms !important; }
+}

@@ -1,0 +1,766 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum Role {
+  admin
+  partner
+  client
+}
+
+enum Purpose {
+  sale
+  rent
+}
+
+enum Category {
+  residential
+  commercial
+  investment
+}
+
+enum PropertyType {
+  apartment
+  house
+  villa
+  floor
+  shop
+  office
+  warehouse
+  building
+  land
+  farm
+}
+
+enum PropertyStatus {
+  internal_matching
+  public
+  reserved
+  closed
+  archived
+}
+
+enum LegalStatus {
+  ready_papers
+  real_estate_certificate
+  contract_only
+  in_progress
+}
+
+enum NeedLevel {
+  mandatory
+  preferred
+}
+
+enum RequestStatus {
+  new
+  searching
+  offers_sent
+  viewing
+  negotiating
+  won
+  lost
+}
+
+enum RequestSource {
+  web
+  admin
+  whatsapp
+  meta_lead_ads
+}
+
+enum ItemResponse {
+  pending
+  interested
+  viewing_requested
+  rejected
+}
+
+enum ViewingStatus {
+  requested
+  confirmed
+  done
+  cancelled
+}
+
+enum AccountType {
+  asset
+  liability
+  equity
+  revenue
+  expense
+}
+
+enum EntrySource {
+  manual
+  invoice
+  receipt
+  payment
+  search_fee
+  settlement
+  reversal
+}
+
+enum InvoiceType {
+  search_fee
+  commission
+}
+
+enum InvoiceStatus {
+  issued
+  partial
+  paid
+  void
+}
+
+enum SearchFeeState {
+  held
+  deducted
+  refunded
+  recognized
+}
+
+enum VoucherKind {
+  receipt
+  payment
+}
+
+enum WaStatus {
+  queued
+  sent
+  delivered
+  read
+  failed
+  fallback
+}
+
+// ───────────── المستخدمون والجلسات ─────────────
+
+model User {
+  id             String    @id @default(cuid())
+  email          String    @unique
+  name           String
+  passwordHash   String    @map("password_hash")
+  role           Role
+  officeId       String?   @map("office_id")
+  active         Boolean   @default(true)
+  failedAttempts Int       @default(0) @map("failed_attempts")
+  lockedUntil    DateTime? @map("locked_until")
+  createdAt      DateTime  @default(now()) @map("created_at")
+
+  office     Office?         @relation(fields: [officeId], references: [id])
+  sessions   Session[]
+  partner    Partner?
+  properties Property[]
+  batches    DispatchBatch[]
+  entries    JournalEntry[]
+  audits     AuditLog[]
+
+  @@map("users")
+}
+
+/// جلسة موظف (userId) أو جلسة عميل مقيدة بطلب واحد (requestId)
+model Session {
+  id        String   @id @default(cuid())
+  tokenHash String   @unique @map("token_hash")
+  role      Role
+  userId    String?  @map("user_id")
+  requestId String?  @map("request_id")
+  expiresAt DateTime @map("expires_at")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  user    User?         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  request BuyerRequest? @relation(fields: [requestId], references: [id], onDelete: Cascade)
+
+  @@index([expiresAt])
+  @@map("sessions")
+}
+
+model RateLimit {
+  key     String   @id
+  count   Int      @default(0)
+  resetAt DateTime @map("reset_at")
+
+  @@map("rate_limits")
+}
+
+model AuditLog {
+  id        String   @id @default(cuid())
+  userId    String?  @map("user_id")
+  action    String
+  entity    String
+  entityId  String?  @map("entity_id")
+  data      Json?
+  createdAt DateTime @default(now()) @map("created_at")
+
+  user User? @relation(fields: [userId], references: [id])
+
+  @@index([entity, entityId])
+  @@map("audit_log")
+}
+
+// ───────────── الجغرافيا والعملات والمرافق ─────────────
+
+/// المستوى الأول: الغربية، الجبل الغربي، الوسطى، الشرقية، الجنوبية
+model Region {
+  id   String @id @default(cuid())
+  name String @unique
+  sort Int    @default(0)
+
+  cities City[]
+
+  @@map("regions")
+}
+
+model City {
+  id       String  @id @default(cuid())
+  regionId String  @map("region_id")
+  name     String  @unique
+  active   Boolean @default(true)
+  sort     Int     @default(0)
+
+  region     Region         @relation(fields: [regionId], references: [id])
+  areas      Area[]
+  properties Property[]
+  requests   BuyerRequest[]
+  offices    Office[]
+
+  @@index([regionId])
+  @@map("cities")
+}
+
+model Area {
+  id     String  @id @default(cuid())
+  cityId String  @map("city_id")
+  name   String
+  active Boolean @default(true)
+
+  city       City           @relation(fields: [cityId], references: [id])
+  properties Property[]
+  requests   BuyerRequest[]
+  altFor     RequestArea[]
+  offices    OfficeArea[]
+
+  @@unique([cityId, name])
+  @@map("areas")
+}
+
+model Currency {
+  code       String  @id
+  name       String
+  symbol     String
+  isBase     Boolean @default(false) @map("is_base")
+  rateToBase Decimal @map("rate_to_base") @db.Decimal(18, 6)
+  active     Boolean @default(true)
+
+  history FxRate[]
+
+  @@map("currencies")
+}
+
+model FxRate {
+  id        String   @id @default(cuid())
+  currency  String
+  rate      Decimal  @db.Decimal(18, 6)
+  setBy     String?  @map("set_by")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  cur Currency @relation(fields: [currency], references: [code])
+
+  @@map("fx_rates")
+}
+
+model Amenity {
+  key  String @id
+  name String
+  sort Int    @default(0)
+
+  properties PropertyAmenity[]
+  requests   RequestAmenity[]
+
+  @@map("amenities")
+}
+
+model Setting {
+  key       String   @id
+  value     Json
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@map("settings")
+}
+
+// ───────────── المكاتب والعقارات ─────────────
+
+model Office {
+  id          String   @id @default(cuid())
+  name        String
+  contactName String   @map("contact_name")
+  phone       String
+  cityId      String   @map("city_id")
+  active      Boolean  @default(true)
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  city        City                @relation(fields: [cityId], references: [id])
+  areas       OfficeArea[]
+  users       User[]
+  properties  Property[]
+  suggestions RequestSuggestion[]
+
+  @@map("offices")
+}
+
+model OfficeArea {
+  officeId String @map("office_id")
+  areaId   String @map("area_id")
+
+  office Office @relation(fields: [officeId], references: [id], onDelete: Cascade)
+  area   Area   @relation(fields: [areaId], references: [id], onDelete: Cascade)
+
+  @@id([officeId, areaId])
+  @@map("office_areas")
+}
+
+model CodeSequence {
+  prefix String @id
+  last   Int    @default(0)
+
+  @@map("code_sequences")
+}
+
+model Property {
+  id                 String         @id @default(cuid())
+  code               String         @unique
+  officeId           String?        @map("office_id")
+  createdById        String         @map("created_by_id")
+  purpose            Purpose
+  category           Category
+  type               PropertyType
+  cityId             String         @map("city_id")
+  areaId             String         @map("area_id")
+  price              Decimal        @db.Decimal(18, 3)
+  currency           String
+  fxRateSnapshot     Decimal        @map("fx_rate_snapshot") @db.Decimal(18, 6)
+  size               Int
+  rooms              Int?
+  bathrooms          Int?
+  floor              Int?
+  legalStatus        LegalStatus?   @map("legal_status")
+  highlights         String?
+  description        String?
+  exactAddressSecret String?        @map("exact_address_secret")
+  ownerContactSecret String?        @map("owner_contact_secret")
+  status             PropertyStatus @default(internal_matching)
+  reviewedAt         DateTime?      @map("reviewed_at")
+  lastConfirmedAt    DateTime       @default(now()) @map("last_confirmed_at")
+  createdAt          DateTime       @default(now()) @map("created_at")
+
+  office      Office?             @relation(fields: [officeId], references: [id])
+  createdBy   User                @relation(fields: [createdById], references: [id])
+  city        City                @relation(fields: [cityId], references: [id])
+  area        Area                @relation(fields: [areaId], references: [id])
+  amenities   PropertyAmenity[]
+  images      PropertyImage[]
+  items       DispatchItem[]
+  viewings    Viewing[]
+  suggestions RequestSuggestion[]
+
+  @@index([status, purpose, cityId, type])
+  @@index([officeId])
+  @@index([areaId])
+  @@map("properties")
+}
+
+model PropertyAmenity {
+  propertyId String @map("property_id")
+  amenityKey String @map("amenity_key")
+
+  property Property @relation(fields: [propertyId], references: [id], onDelete: Cascade)
+  amenity  Amenity  @relation(fields: [amenityKey], references: [key])
+
+  @@id([propertyId, amenityKey])
+  @@map("property_amenities")
+}
+
+/// original لا يخرج إلا للإدارة. البقية ترى النسخة ذات العلامة المائية
+model PropertyImage {
+  id          String   @id @default(cuid())
+  propertyId  String   @map("property_id")
+  original    String
+  watermarked String
+  sort        Int      @default(0)
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  property Property @relation(fields: [propertyId], references: [id], onDelete: Cascade)
+
+  @@index([propertyId])
+  @@map("property_images")
+}
+
+// ───────────── الطلبات ─────────────
+
+model Buyer {
+  id        String   @id @default(cuid())
+  name      String
+  phone     String   @unique
+  createdAt DateTime @default(now()) @map("created_at")
+
+  requests BuyerRequest[]
+
+  @@map("buyers")
+}
+
+model BuyerRequest {
+  id             String        @id @default(cuid())
+  trackingCode   String        @unique @map("tracking_code")
+  buyerId        String        @map("buyer_id")
+  purpose        Purpose
+  category       Category
+  type           PropertyType?
+  cityId         String?       @map("city_id")
+  areaId         String?       @map("area_id")
+  budgetMax      Decimal?      @map("budget_max") @db.Decimal(18, 3)
+  currency       String        @default("LYD")
+  fxRateSnapshot Decimal       @default(1) @map("fx_rate_snapshot") @db.Decimal(18, 6)
+  sizeMin        Int?          @map("size_min")
+  sizeMax        Int?          @map("size_max")
+  floorMin       Int?          @map("floor_min")
+  floorMax       Int?          @map("floor_max")
+  legalStatus    LegalStatus?  @map("legal_status")
+  legalLevel     NeedLevel?    @map("legal_level")
+  notes          String?
+  adminNotes     String?       @map("admin_notes")
+  source         RequestSource @default(web)
+  metaLeadId     String?       @unique @map("meta_lead_id")
+  status         RequestStatus @default(new)
+  lostReason     String?       @map("lost_reason")
+  firstContactAt DateTime?     @map("first_contact_at")
+  searchingAt    DateTime?     @map("searching_at")
+  firstOfferAt   DateTime?     @map("first_offer_at")
+  closedAt       DateTime?     @map("closed_at")
+  createdAt      DateTime      @default(now()) @map("created_at")
+
+  buyer       Buyer               @relation(fields: [buyerId], references: [id])
+  city        City?               @relation(fields: [cityId], references: [id])
+  area        Area?               @relation(fields: [areaId], references: [id])
+  altAreas    RequestArea[]
+  amenities   RequestAmenity[]
+  batches     DispatchBatch[]
+  items       DispatchItem[]
+  viewings    Viewing[]
+  suggestions RequestSuggestion[]
+  invoices    Invoice[]
+  sessions    Session[]
+  messages    WhatsappMessage[]
+
+  @@index([status, createdAt])
+  @@index([buyerId])
+  @@index([areaId])
+  @@map("buyer_requests")
+}
+
+model RequestArea {
+  requestId String @map("request_id")
+  areaId    String @map("area_id")
+
+  request BuyerRequest @relation(fields: [requestId], references: [id], onDelete: Cascade)
+  area    Area         @relation(fields: [areaId], references: [id])
+
+  @@id([requestId, areaId])
+  @@map("request_alt_areas")
+}
+
+model RequestAmenity {
+  requestId  String    @map("request_id")
+  amenityKey String    @map("amenity_key")
+  level      NeedLevel
+
+  request BuyerRequest @relation(fields: [requestId], references: [id], onDelete: Cascade)
+  amenity Amenity      @relation(fields: [amenityKey], references: [key])
+
+  @@id([requestId, amenityKey])
+  @@map("request_amenities")
+}
+
+/// رد مكتب على طلب مجهّل بعقار من عقاراته
+model RequestSuggestion {
+  id         String   @id @default(cuid())
+  requestId  String   @map("request_id")
+  propertyId String   @map("property_id")
+  officeId   String   @map("office_id")
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  request  BuyerRequest @relation(fields: [requestId], references: [id], onDelete: Cascade)
+  property Property     @relation(fields: [propertyId], references: [id], onDelete: Cascade)
+  office   Office       @relation(fields: [officeId], references: [id])
+
+  @@unique([requestId, propertyId])
+  @@map("request_suggestions")
+}
+
+// ───────────── الإرسال والمعاينات ─────────────
+
+model DispatchBatch {
+  id        String   @id @default(cuid())
+  requestId String   @map("request_id")
+  sentById  String   @map("sent_by_id")
+  note      String?
+  pdfPath   String?  @map("pdf_path")
+  sentAt    DateTime @default(now()) @map("sent_at")
+
+  request BuyerRequest   @relation(fields: [requestId], references: [id])
+  sentBy  User           @relation(fields: [sentById], references: [id])
+  items   DispatchItem[]
+
+  @@index([requestId])
+  @@map("dispatch_batches")
+}
+
+model DispatchItem {
+  id             String       @id @default(cuid())
+  batchId        String       @map("batch_id")
+  requestId      String       @map("request_id")
+  propertyId     String       @map("property_id")
+  matchScore     Int          @map("match_score")
+  priceSnapshot  Decimal      @map("price_snapshot") @db.Decimal(18, 3)
+  currency       String
+  fxRateSnapshot Decimal      @map("fx_rate_snapshot") @db.Decimal(18, 6)
+  isRepeat       Boolean      @default(false) @map("is_repeat")
+  sentAt         DateTime     @default(now()) @map("sent_at")
+  response       ItemResponse @default(pending)
+  rejectReason   String?      @map("reject_reason")
+  respondedAt    DateTime?    @map("responded_at")
+
+  batch    DispatchBatch @relation(fields: [batchId], references: [id])
+  request  BuyerRequest  @relation(fields: [requestId], references: [id])
+  property Property      @relation(fields: [propertyId], references: [id])
+
+  @@unique([batchId, propertyId])
+  @@index([requestId, propertyId])
+  @@index([propertyId])
+  @@map("dispatch_items")
+}
+
+model Viewing {
+  id          String        @id @default(cuid())
+  requestId   String        @map("request_id")
+  propertyId  String        @map("property_id")
+  scheduledAt DateTime?     @map("scheduled_at")
+  status      ViewingStatus @default(requested)
+  note        String?
+  createdAt   DateTime      @default(now()) @map("created_at")
+
+  request  BuyerRequest @relation(fields: [requestId], references: [id])
+  property Property     @relation(fields: [propertyId], references: [id])
+
+  @@index([status, scheduledAt])
+  @@index([requestId])
+  @@index([propertyId])
+  @@map("viewings")
+}
+
+// ───────────── المحاسبة ─────────────
+
+model Partner {
+  id           String  @id @default(cuid())
+  name         String  @unique
+  sharePercent Decimal @map("share_percent") @db.Decimal(5, 2)
+  userId       String? @unique @map("user_id")
+  accountId    String  @unique @map("account_id")
+
+  user    User?             @relation(fields: [userId], references: [id])
+  account Account           @relation(fields: [accountId], references: [id])
+  shares  SettlementShare[]
+
+  @@map("partners")
+}
+
+model Account {
+  id       String      @id @default(cuid())
+  code     String      @unique
+  name     String
+  type     AccountType
+  parentId String?     @map("parent_id")
+  postable Boolean     @default(true)
+  system   Boolean     @default(false)
+  isCash   Boolean     @default(false) @map("is_cash")
+  active   Boolean     @default(true)
+
+  parent   Account?      @relation("tree", fields: [parentId], references: [id])
+  children Account[]     @relation("tree")
+  lines    JournalLine[]
+  partner  Partner?
+  cashVouchers    Voucher[] @relation("cash")
+  counterVouchers Voucher[] @relation("counter")
+
+  @@map("accounts")
+}
+
+model JournalEntry {
+  id           String      @id @default(cuid())
+  number       Int         @unique @default(autoincrement())
+  date         DateTime    @db.Date
+  description  String
+  source       EntrySource
+  createdById  String      @map("created_by_id")
+  reversalOfId String?     @unique @map("reversal_of_id")
+  createdAt    DateTime    @default(now()) @map("created_at")
+
+  createdBy  User          @relation(fields: [createdById], references: [id])
+  reversalOf JournalEntry? @relation("rev", fields: [reversalOfId], references: [id])
+  reversedBy JournalEntry? @relation("rev")
+  lines      JournalLine[]
+  invoice    Invoice?
+  voucher    Voucher?
+  settlement Settlement?
+
+  @@index([date])
+  @@map("journal_entries")
+}
+
+/// debit/credit بعملة الحركة، و*_base بالدينار وفق fx_rate_snapshot
+model JournalLine {
+  id             String  @id @default(cuid())
+  entryId        String  @map("entry_id")
+  accountId      String  @map("account_id")
+  currency       String
+  fxRateSnapshot Decimal @map("fx_rate_snapshot") @db.Decimal(18, 6)
+  debit          Decimal @default(0) @db.Decimal(18, 3)
+  credit         Decimal @default(0) @db.Decimal(18, 3)
+  debitBase      Decimal @default(0) @map("debit_base") @db.Decimal(18, 3)
+  creditBase     Decimal @default(0) @map("credit_base") @db.Decimal(18, 3)
+  memo           String?
+
+  entry   JournalEntry @relation(fields: [entryId], references: [id])
+  account Account      @relation(fields: [accountId], references: [id])
+
+  @@index([accountId])
+  @@index([entryId])
+  @@map("journal_lines")
+}
+
+model Invoice {
+  id             String          @id @default(cuid())
+  number         Int             @unique @default(autoincrement())
+  type           InvoiceType
+  requestId      String          @map("request_id")
+  description    String
+  dealAmount     Decimal?        @map("deal_amount") @db.Decimal(18, 3)
+  commissionPct  Decimal?        @map("commission_pct") @db.Decimal(5, 2)
+  amount         Decimal         @db.Decimal(18, 3)
+  paid           Decimal         @default(0) @db.Decimal(18, 3)
+  currency       String
+  fxRateSnapshot Decimal         @map("fx_rate_snapshot") @db.Decimal(18, 6)
+  status         InvoiceStatus   @default(issued)
+  feeState       SearchFeeState? @map("fee_state")
+  entryId        String          @unique @map("entry_id")
+  issuedAt       DateTime        @default(now()) @map("issued_at")
+
+  request  BuyerRequest @relation(fields: [requestId], references: [id])
+  entry    JournalEntry @relation(fields: [entryId], references: [id])
+  vouchers Voucher[]
+
+  @@index([requestId])
+  @@map("invoices")
+}
+
+model Voucher {
+  id               String      @id @default(cuid())
+  number           Int         @unique @default(autoincrement())
+  kind             VoucherKind
+  date             DateTime    @db.Date
+  party            String
+  description      String
+  amount           Decimal     @db.Decimal(18, 3)
+  currency         String
+  fxRateSnapshot   Decimal     @map("fx_rate_snapshot") @db.Decimal(18, 6)
+  cashAccountId    String      @map("cash_account_id")
+  counterAccountId String      @map("counter_account_id")
+  invoiceId        String?     @map("invoice_id")
+  entryId          String      @unique @map("entry_id")
+  createdAt        DateTime    @default(now()) @map("created_at")
+
+  cashAccount    Account      @relation("cash", fields: [cashAccountId], references: [id])
+  counterAccount Account      @relation("counter", fields: [counterAccountId], references: [id])
+  invoice        Invoice?     @relation(fields: [invoiceId], references: [id])
+  entry          JournalEntry @relation(fields: [entryId], references: [id])
+
+  @@map("vouchers")
+}
+
+model Settlement {
+  id        String   @id @default(cuid())
+  periodEnd DateTime @unique @map("period_end") @db.Date
+  netBase   Decimal  @map("net_base") @db.Decimal(18, 3)
+  entryId   String   @unique @map("entry_id")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  entry  JournalEntry      @relation(fields: [entryId], references: [id])
+  shares SettlementShare[]
+
+  @@map("settlements")
+}
+
+model SettlementShare {
+  settlementId String  @map("settlement_id")
+  partnerId    String  @map("partner_id")
+  percent      Decimal @db.Decimal(5, 2)
+  amount       Decimal @db.Decimal(18, 3)
+
+  settlement Settlement @relation(fields: [settlementId], references: [id])
+  partner    Partner    @relation(fields: [partnerId], references: [id])
+
+  @@id([settlementId, partnerId])
+  @@map("settlement_shares")
+}
+
+// ───────────── الإشعارات والتكاملات ─────────────
+
+model Notification {
+  id        String    @id @default(cuid())
+  type      String
+  title     String
+  body      String
+  href      String
+  urgent    Boolean   @default(false)
+  dedupeKey String?   @unique @map("dedupe_key")
+  readAt    DateTime? @map("read_at")
+  createdAt DateTime  @default(now()) @map("created_at")
+
+  @@index([readAt, createdAt])
+  @@map("notifications")
+}
+
+model WhatsappMessage {
+  id          String   @id @default(cuid())
+  requestId   String?  @map("request_id")
+  phone       String
+  template    String
+  body        String
+  status      WaStatus
+  waMessageId String?  @unique @map("wa_message_id")
+  error       String?
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  request BuyerRequest? @relation(fields: [requestId], references: [id])
+
+  @@index([requestId])
+  @@map("whatsapp_messages_log")
+}
+
+model MetaEvent {
+  id        String   @id @default(cuid())
+  eventId   String   @map("event_id")
+  name      String
+  status    String
+  error     String?
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@unique([name, eventId])
+  @@map("meta_events_log")
+}

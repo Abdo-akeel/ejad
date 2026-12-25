@@ -1,0 +1,109 @@
+import { beforeAll, expect, test } from "vitest";
+import { createHmac } from "node:crypto";
+import { match, type MatchProperty, type MatchRequest } from "@/server/matching";
+import { DEFAULTS } from "@/server/settings";
+import { decrypt, encrypt, verifyMetaSignature } from "@/server/crypto";
+import { runSlaCheck, workHoursBetween } from "@/server/sla";
+import { importLead } from "@/server/meta";
+import { sendTemplate } from "@/server/whatsapp";
+import { roughBudget } from "@/server/dto";
+import { db } from "@/server/db";
+import { normalizePhone, toLatinDigits } from "@/lib/format";
+import { addProperty, addRequest, reset, world, type World } from "./fixtures";
+
+const R: MatchRequest = { purpose: "sale", type: "apartment", cityId: "t", areaId: "a", altAreaIds: ["b"], budgetMax: 100000, currency: "LYD", sizeMin: 100, sizeMax: 150, floorMin: null, floorMax: null, legalStatus: null, legalLevel: null, amenities: [] };
+const P: MatchProperty = { purpose: "sale", type: "apartment", cityId: "t", areaId: "a", price: 95000, currency: "LYD", size: 120, floor: 1, legalStatus: null, amenities: ["elevator"] };
+const go = (r: Partial<MatchRequest>, p: Partial<MatchProperty> = {}) => match({ ...R, ...r }, { ...P, ...p }, { LYD: 1, USD: 5 }, DEFAULTS.matching);
+
+test("المطابقة: الإلزامي يستبعد والمفضّل ينقص النسبة", () => {
+  expect(go({})).toMatchObject({ eligible: true, score: 100 });
+  expect(go({ amenities: [{ key: "well", level: "mandatory" }] })).toMatchObject({ eligible: false, score: 0 });
+  expect(go({ amenities: [{ key: "well", level: "preferred" }] })).toMatchObject({ eligible: true, score: 88 });
+  expect(go({}, { areaId: "b" }).score).toBe(90);
+  expect(go({}, { areaId: "z" }).score).toBe(70);
+});
+test("المطابقة: تحويل العملات وحد تجاوز الميزانية", () => {
+  expect(go({}, { price: 20000, currency: "USD" }).score).toBe(100);
+  expect(go({}, { price: 20800, currency: "USD" }).score).toBe(86);
+  expect(go({}, { price: 23000, currency: "USD" }).eligible).toBe(false);
+  expect(go({}, { price: 1, currency: "EUR" }).blockers).toContain("سعر الصرف غير محدد");
+});
+test("ساعات العمل تتخطى الليل والجمعة", () => {
+  const h = DEFAULTS.sla;
+  // الخميس 17:00 بتوقيت طرابلس إلى السبت 10:00 = ساعة + ساعة
+  expect(workHoursBetween(new Date("2026-12-24T15:00:00Z"), new Date("2026-12-26T08:00:00Z"), h)).toBe(2);
+  expect(workHoursBetween(new Date("2026-12-25T08:00:00Z"), new Date("2026-12-25T15:00:00Z"), h)).toBe(0);
+});
+test("الهاتف والميزانية التقريبية", () => {
+  for (const p of ["0912345678", "912345678", "+218 91 234 5678", "00218912345678", "٠٩١٢٣٤٥٦٧٨"]) expect(normalizePhone(p)).toBe("218912345678");
+  expect(normalizePhone("12345")).toBeNull();
+  expect(normalizePhone("+20 100 123 4567")).toBe("201001234567");
+  expect(roughBudget(317250)).toBe(350000);
+});
+test("التشفير وتوقيع Meta", () => {
+  const c = encrypt("EAAB-secret");
+  expect(c).not.toContain("secret");
+  expect(decrypt(c)).toBe("EAAB-secret");
+  expect(() => decrypt(c.slice(0, -4) + "AAAA")).toThrow();
+  const sig = `sha256=${createHmac("sha256", "s").update("{}").digest("hex")}`;
+  expect(verifyMetaSignature("{}", sig, "s")).toBe(true);
+  expect(verifyMetaSignature("{ }", sig, "s")).toBe(false);
+  expect(verifyMetaSignature("{}", sig, undefined)).toBe(false);
+});
+
+let w: World;
+beforeAll(async () => {
+  await reset();
+  w = await world();
+});
+test("Lead Ads: طلب واحد لكل lead مع ترك الناقص للمدير", async () => {
+  const f = [{ name: "full_name", values: ["سالم"] }, { name: "phone_number", values: ["+218911234567"] }, { name: "المدينة", values: ["مصراتة"] }, { name: "الميزانية", values: ["٢٥٠,٠٠٠ دينار"] }, { name: "نوع_العقار", values: ["حوش"] }, { name: "الغرض", values: ["إيجار"] }];
+  expect((await importLead("L1", f)).status).toBe("created");
+  expect((await importLead("L1", f)).status).toBe("duplicate");
+  const r = await db.buyerRequest.findUniqueOrThrow({ where: { metaLeadId: "L1" }, include: { city: true } });
+  expect(r).toMatchObject({ source: "meta_lead_ads", type: "house", purpose: "rent", areaId: null });
+  expect(r.city?.name).toBe("مصراتة");
+  expect(Number(r.budgetMax)).toBe(250000);
+  expect((await importLead("L2", [{ name: "phone_number", values: ["123"] }])).status).toBe("invalid_phone");
+});
+test("SLA: تنبيه واحد لكل تأخير", async () => {
+  const r = await addRequest(w, { phone: "0927770001" });
+  await db.buyerRequest.update({ where: { id: r.id }, data: { searchingAt: new Date(Date.now() - 72 * 3600e3) } });
+  const a = await runSlaCheck();
+  expect(a.created).toBeGreaterThanOrEqual(1);
+  expect((await runSlaCheck()).created).toBe(0);
+});
+test("واتساب بلا إعدادات يعيد رابط wa.me ويسجل", async () => {
+  const s = await sendTemplate("ejad_request_received", "218911234567", ["سالم", "EJ-1"]);
+  expect(s.sent).toBe(false);
+  expect(s.link).toContain("https://wa.me/218911234567?text=");
+  expect((await db.whatsappMessage.findFirstOrThrow()).status).toBe("fallback");
+});
+test("ليبيا كلها مقسمة، وقاعدة البيانات تحرس الجغرافيا والعملة", async () => {
+  const regions = await db.region.findMany({ orderBy: { sort: "asc" }, include: { cities: { include: { _count: { select: { areas: true } } } } } });
+  expect(regions.map((r) => r.name)).toEqual(["المنطقة الغربية", "الجبل الغربي", "المنطقة الوسطى", "المنطقة الشرقية", "المنطقة الجنوبية"]);
+  for (const r of regions) {
+    expect(r.cities.length, r.name).toBeGreaterThan(5);
+    for (const c of r.cities) expect(c._count.areas, c.name).toBeGreaterThan(1);
+  }
+  const r = await addRequest(w, { phone: "0927770002" });
+  const sabha = await db.city.findUniqueOrThrow({ where: { name: "سبها" } });
+  await expect(db.buyerRequest.update({ where: { id: r.id }, data: { cityId: sabha.id } })).rejects.toThrow(/AREA_NOT_IN_CITY/);
+  await expect(db.buyerRequest.update({ where: { id: r.id }, data: { currency: "XXX" } })).rejects.toThrow(/UNKNOWN_CURRENCY/);
+  await expect(db.currency.update({ where: { code: "LYD" }, data: { rateToBase: 2 } })).rejects.toThrow(/currencies_lyd_base/);
+});
+
+test("عقار لم يُؤكد توفره: تنبيه واحد في اليوم", async () => {
+  const p = await addProperty(w, w.o1.id, w.o1.userId);
+  await runSlaCheck();
+  const count = () => db.notification.count({ where: { type: "stale" } });
+  const before = await count();
+  await db.property.update({ where: { id: p.id }, data: { lastConfirmedAt: new Date(Date.now() - 15 * 86400e3) } });
+  await runSlaCheck();
+  await runSlaCheck();
+  expect(await count()).toBe(before + 1);
+});
+
+test("أرقام وفواصل لوحة المفاتيح العربية", () => {
+  expect(toLatinDigits("٤٠٠٬٠٠٠٫٥")).toBe("400000.5");
+});

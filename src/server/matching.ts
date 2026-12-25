@@ -1,0 +1,114 @@
+import type { LegalStatus, NeedLevel, PropertyType, Purpose } from "@/generated/prisma/enums";
+
+export type MatchRequest = {
+  purpose: Purpose;
+  type: PropertyType | null;
+  cityId: string | null;
+  areaId: string | null;
+  altAreaIds: string[];
+  budgetMax: number | null;
+  currency: string;
+  sizeMin: number | null;
+  sizeMax: number | null;
+  floorMin: number | null;
+  floorMax: number | null;
+  legalStatus: LegalStatus | null;
+  legalLevel: NeedLevel | null;
+  amenities: { key: string; level: NeedLevel }[];
+};
+export type MatchProperty = {
+  purpose: Purpose;
+  type: PropertyType;
+  cityId: string;
+  areaId: string;
+  price: number;
+  currency: string;
+  size: number;
+  floor: number | null;
+  legalStatus: LegalStatus | null;
+  amenities: string[];
+};
+export type Weights = { price: number; area: number; size: number; amenities: number; floor: number; budgetOver: number; sizeTolerance: number };
+export type MatchResult = { eligible: boolean; score: number; blockers: string[]; notes: { ok: boolean; text: string }[] };
+
+/**
+ * نسبة المطابقة. الشرط الإلزامي يستبعد العقار، والمفضّل يؤثر في النسبة فقط.
+ * المعيار الذي لم يحدده العميل يُحسب كاملاً حتى لا يُعاقب عقار بسبب فراغ في الطلب.
+ */
+export function match(r: MatchRequest, p: MatchProperty, rates: Record<string, number>, w: Weights, names: Record<string, string> = {}): MatchResult {
+  const blockers: string[] = [];
+  const notes: MatchResult["notes"] = [];
+  const note = (ok: boolean, text: string) => notes.push({ ok, text });
+
+  if (r.purpose !== p.purpose) blockers.push("الغرض مختلف");
+  if (r.type && r.type !== p.type) blockers.push("نوع العقار مختلف");
+  if (r.cityId && r.cityId !== p.cityId) blockers.push("المدينة مختلفة");
+
+  let price = w.price;
+  if (r.budgetMax) {
+    const rr = rates[r.currency];
+    const pr = rates[p.currency];
+    if (!rr || !pr) blockers.push("سعر الصرف غير محدد");
+    else {
+      const over = ((p.price * pr) / (r.budgetMax * rr) - 1) * 100;
+      if (over > w.budgetOver + 1e-9) blockers.push(`السعر أعلى من الميزانية بنسبة ${Math.ceil(over)}%`);
+      else if (over > 1e-9) {
+        price = w.price * (1 - over / w.budgetOver);
+        note(false, `أعلى من الميزانية بنسبة ${Math.max(1, Math.round(over))}%`);
+      } else note(true, "ضمن الميزانية");
+    }
+  }
+
+  let area = w.area;
+  if (r.areaId) {
+    if (r.areaId === p.areaId) note(true, "المنطقة المطلوبة");
+    else if (r.altAreaIds.includes(p.areaId)) {
+      area = (w.area * 2) / 3;
+      note(true, "منطقة بديلة مقبولة");
+    } else {
+      area = 0;
+      note(false, "منطقة أخرى في المدينة نفسها");
+    }
+  }
+
+  let size = w.size;
+  const gap = r.sizeMin && p.size < r.sizeMin ? (r.sizeMin - p.size) / r.sizeMin : r.sizeMax && p.size > r.sizeMax ? (p.size - r.sizeMax) / r.sizeMax : 0;
+  if (gap > 0) {
+    size = w.size * Math.max(0, 1 - (gap * 100) / w.sizeTolerance);
+    note(false, p.size < (r.sizeMin ?? 0) ? "أصغر من المساحة المطلوبة" : "أكبر من المساحة المطلوبة");
+  } else if (r.sizeMin || r.sizeMax) note(true, "المساحة مناسبة");
+
+  let preferred = 0;
+  let met = 0;
+  for (const a of r.amenities) {
+    const has = p.amenities.includes(a.key);
+    const name = names[a.key] ?? a.key;
+    if (a.level === "mandatory") has ? note(true, name) : blockers.push(`ينقصه شرط إلزامي: ${name}`);
+    else {
+      preferred++;
+      if (has) met++;
+      note(has, has ? name : `بدون ${name} (مفضّل)`);
+    }
+  }
+  if (r.legalStatus && r.legalLevel) {
+    const has = r.legalStatus === p.legalStatus;
+    if (r.legalLevel === "mandatory") has ? note(true, "الوضع القانوني مطابق") : blockers.push("الوضع القانوني غير مطابق");
+    else {
+      preferred++;
+      if (has) met++;
+      note(has, has ? "الوضع القانوني مطابق" : "الوضع القانوني مختلف (مفضّل)");
+    }
+  }
+  const amenities = preferred ? (w.amenities * met) / preferred : w.amenities;
+
+  let floor = w.floor;
+  if (r.floorMin != null || r.floorMax != null) {
+    const ok = p.floor != null && p.floor >= (r.floorMin ?? -99) && p.floor <= (r.floorMax ?? 999);
+    if (!ok) floor = 0;
+    note(ok, ok ? "الطابق مناسب" : "الطابق مختلف أو غير مسجل");
+  }
+
+  const total = w.price + w.area + w.size + w.amenities + w.floor;
+  const eligible = blockers.length === 0;
+  return { eligible, score: eligible ? Math.round(((price + area + size + amenities + floor) / total) * 100) : 0, blockers, notes };
+}
