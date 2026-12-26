@@ -28,7 +28,7 @@
 1. من [Workers & Pages](https://dash.cloudflare.com/?to=/:account/workers-and-pages) اختر Create application ثم GitHub ثم هذا المستودع. الاسم `ejad` كما في `wrangler.jsonc`، وأمر البناء `npm run cf:build`، وأمر النشر `npx wrangler deploy`. بعدها كل دمج في `main` يُنشر وحده.
 2. من Settings ثم Variables and Secrets أضف أسراراً (Secret): ‏`APP_ENCRYPTION_KEY` (‏`openssl rand -hex 32`) و`CRON_SECRET` و`SEED_ABDULRAHMAN_PASSWORD` و`SEED_HAITHAM_PASSWORD`. قبل ضبطها يعرض الموقع «قيد التجهيز».
 
-- الجداول والمدن والحسابات تُنشأ وحدها عند أول زيارة، بلا بيانات تجريبية. كلمتا المرور تُقرآن عند التأسيس فقط. الدخول: `abdulrahman@ejad.local` و`haitham@ejad.local`.
+- الجداول والمدن والحسابات تُنشأ وحدها عند أول زيارة، بلا بيانات تجريبية. كلمتا المرور تُقرآن عند التأسيس فقط، فاحذفهما من Variables and Secrets بعد أول دخول. الدخول: `abdulrahman@ejad.local` و`haitham@ejad.local`.
 - عند ربط نطاق خاص غيّر `APP_URL` في `wrangler.jsonc`.
 - **لا تحذف الـ Worker ولا تغيّر اسم الصنف `Ejad` أو `Files`:** حذفهما يحذف القاعدة والملفات. احفظ `APP_ENCRYPTION_KEY` في مكان منفصل.
 - Cloudflare يحتفظ بنقاط استعادة للقاعدة 30 يوماً، والرجوع إليها يحتاج كوداً (`onNextSessionRestoreBookmark`). لا توجد نسخة احتياطية خارج Cloudflare.
