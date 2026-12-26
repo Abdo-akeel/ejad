@@ -1,7 +1,8 @@
+import type { ReactNode } from "react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { confirmProperty, editProperty, removeImage, reviewProperty, setPropertyStatus } from "@/app/actions/admin";
-import { Money } from "@/components/fields";
+import { Money, RentTerms } from "@/components/fields";
 import { ActionForm } from "@/components/form";
 import { Drawer } from "@/components/motion";
 import { propertyTitle } from "@/components/property-view";
@@ -10,7 +11,7 @@ import { requireRole } from "@/server/auth";
 import { adminProperty } from "@/server/dto";
 import { refs } from "@/server/refs";
 import { ago, fmtDate, money, num } from "@/lib/format";
-import { CATEGORY, LEGAL, options, PROPERTY_STATUS, RESPONSE } from "@/lib/labels";
+import { CATEGORY, furnishedKey, hasDetail, LEGAL, options, PROPERTY_STATUS, rentRows, RESPONSE } from "@/lib/labels";
 
 export default async function PropertyDetails({ params }: { params: Promise<{ id: string }> }) {
   await requireRole("admin");
@@ -54,9 +55,10 @@ export default async function PropertyDetails({ params }: { params: Promise<{ id
               rows={[
                 ["المساحة", <><Num>{num(p.size)}</Num> م²</>],
                 ["التصنيف", CATEGORY[p.category]],
-                ["الغرف", p.rooms == null ? "غير مسجل" : <Num>{p.rooms}</Num>],
-                ["الحمامات", p.bathrooms == null ? "غير مسجل" : <Num>{p.bathrooms}</Num>],
-                ["الطابق", p.floor == null ? "غير مسجل" : p.floor === 0 ? "أرضي" : <Num>{p.floor}</Num>],
+                ...(p.rooms != null || hasDetail(p.type, "rooms") ? [["الغرف", p.rooms == null ? "غير مسجل" : <Num>{p.rooms}</Num>] as [string, ReactNode]] : []),
+                ...(p.bathrooms != null || hasDetail(p.type, "bathrooms") ? [["الحمامات", p.bathrooms == null ? "غير مسجل" : <Num>{p.bathrooms}</Num>] as [string, ReactNode]] : []),
+                ...(p.floor != null || hasDetail(p.type, "floor") ? [["الطابق", p.floor == null ? "غير مسجل" : p.floor === 0 ? "أرضي" : <Num>{p.floor}</Num>] as [string, ReactNode]] : []),
+                ...rentRows(p),
                 ["الوضع القانوني", p.legalStatus ? LEGAL[p.legalStatus] : "غير محدد"],
               ]}
             />
@@ -131,9 +133,10 @@ export default async function PropertyDetails({ params }: { params: Promise<{ id
               </p>
             )}
           </Card>
-          <Drawer trigger="تعديل السعر والنصوص" title={`تعديل ${p.code}`} className="btn btn-ghost">
+          <Drawer trigger={p.purpose === "rent" ? "تعديل السعر وشروط الإيجار" : "تعديل السعر والنصوص"} title={`تعديل ${p.code}`} className="btn btn-ghost">
             <ActionForm action={editProperty.bind(null, id)} submit="حفظ التعديل" reset={false}>
               <Money label="السعر" name="price" currencies={currencies} defaultValue={String(p.price)} defaultCurrency={p.currency} hint="العروض المرسلة سابقاً تبقى بسعرها وقت الإرسال." />
+              {p.purpose === "rent" && <RentTerms furnishable={hasDetail(p.type, "furnished")} values={{ furnished: furnishedKey(p.furnished), rentPayment: p.rentPayment ?? "", leaseMonths: String(p.leaseMonths ?? "") }} />}
               <Field label="أبرز ما في العقار">
                 <input name="highlights" maxLength={300} defaultValue={p.highlights ?? ""} className="field" />
               </Field>

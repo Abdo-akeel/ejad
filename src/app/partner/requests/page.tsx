@@ -4,7 +4,7 @@ import { Card, Empty, Num, PageHead, Select } from "@/components/ui";
 import { requireRole } from "@/server/auth";
 import { partnerProperties, partnerRequests } from "@/server/dto";
 import { ago, money, num } from "@/lib/format";
-import { CATEGORY, PURPOSE, TYPE } from "@/lib/labels";
+import { acceptedTypes, PURPOSE, rentRows, wantedLabel } from "@/lib/labels";
 
 export default async function PartnerRequests() {
   const s = await requireRole("partner");
@@ -18,9 +18,9 @@ export default async function PartnerRequests() {
       ) : (
         <div className="grid gap-5 lg:grid-cols-2">
           {rows.map((r) => {
-            const fit = live.filter((p) => p.purpose === r.purpose && (!r.type || p.type === r.type) && !r.suggested.includes(p.code));
+            const fit = live.filter((p) => p.purpose === r.purpose && (!r.type || acceptedTypes(r).includes(p.type)) && !r.suggested.includes(p.code));
             return (
-              <Card key={r.id} title={`${PURPOSE[r.purpose]} ${r.type ? TYPE[r.type] : CATEGORY[r.category]}`} action={r.since && <span className="text-sm text-muted">{ago(r.since)}</span>}>
+              <Card key={r.id} title={`${PURPOSE[r.purpose]} ${wantedLabel(r)}`} action={r.since && <span className="text-sm text-muted">{ago(r.since)}</span>}>
                 <p>
                   {[r.city, r.area].filter(Boolean).join("، ")}
                   {r.altAreas.length > 0 && <span className="text-muted">، أو {r.altAreas.join("، ")}</span>}
@@ -32,6 +32,11 @@ export default async function PartnerRequests() {
                     {r.sizeMax && <>إلى <Num>{num(r.sizeMax)}</Num> </>}م²
                   </p>
                 )}
+                {rentRows(r, "مدة العقد").map(([k, v]) => (
+                  <p key={k}>
+                    {k}: {v}
+                  </p>
+                ))}
                 {r.amenities.length > 0 && <p className="text-sm text-muted">{r.amenities.map((a) => `${a.name}${a.level === "mandatory" ? " (إلزامي)" : ""}`).join("، ")}</p>}
                 <div className="mt-3 border-t border-sand pt-3">
                   {r.suggested.length > 0 && (

@@ -53,8 +53,10 @@ await add({ at: ["بنغازي", "طابلينو"], by: benghazi, photos: 0, pur
 await add({ at: ["مصراتة", "الزروق"], by: stock, photos: 2, purpose: "sale", type: "shop", category: "commercial", price: "290000", size: 90, floor: 0, amenities: ["paved_road"], show: true, ...secret });
 await add({ at: ["سبها", "المنشية"], by: stock, photos: 1, purpose: "sale", type: "house", price: "210000", size: 300, rooms: 5, bathrooms: 2, amenities: ["well"], show: true, ...secret });
 
+await add({ at: ["طرابلس", "حي الأندلس"], by: tripoli, photos: 2, purpose: "rent", type: "office_apartment", category: "commercial", price: "2500", size: 140, rooms: 4, bathrooms: 2, floor: 2, furnished: true, rentPayment: "semiannual", leaseMonths: 12, amenities: ["elevator"], show: true, ...secret });
+
 type R = Partial<RequestInput> & { at: [string, string]; name: string; phone: string; budgetMax: string };
-const ask = async ({ at, ...r }: R) => createRequest({ purpose: "sale", category: "residential", type: "apartment", currency: "LYD", altAreaIds: [], amenities: [], ...(await area(...at)), ...r }, "web");
+const ask = async ({ at, ...r }: R) => createRequest({ purpose: "sale", category: "residential", type: "apartment", currency: "LYD", altTypes: [], altAreaIds: [], amenities: [], ...(await area(...at)), ...r }, "web");
 const r1 = await ask({ at: ["طرابلس", "حي الأندلس"], name: "عميل تجريبي أول", phone: "0911000001", budgetMax: "450000", sizeMin: 140, sizeMax: 200, amenities: [{ key: "generator", level: "mandatory" }, { key: "elevator", level: "preferred" }], altAreaIds: [(await area("طرابلس", "السراج")).areaId], notes: "يفضّل الأدوار الوسطى." });
 const r2 = await ask({ at: ["بنغازي", "الفويهات الغربية"], name: "عميل تجريبي ثانٍ", phone: "0921000002", purpose: "rent", type: "villa", budgetMax: "5000" });
 await ask({ at: ["سبها", "المنشية"], name: "عميل تجريبي ثالث", phone: "0941000003", type: "house", budgetMax: "200000" });

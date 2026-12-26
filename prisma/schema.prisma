@@ -30,12 +30,22 @@ enum PropertyType {
   villa
   floor
   shop
+  showroom
   office
   office_apartment
   warehouse
+  hangar
   building
   land
   farm
+  rest_house
+}
+
+enum RentPayment {
+  monthly
+  quarterly
+  semiannual
+  annual
 }
 
 enum PropertyStatus {
@@ -350,6 +360,10 @@ model Property {
   rooms              Int?
   bathrooms          Int?
   floor              Int?
+  /// الثلاثة التالية للإيجار فقط، وقيد في القاعدة يمنعها في البيع
+  furnished          Boolean?
+  rentPayment        RentPayment?   @map("rent_payment")
+  leaseMonths        Int?           @map("lease_months")
   legalStatus        LegalStatus?   @map("legal_status")
   highlights         String?
   description        String?
@@ -422,6 +436,7 @@ model BuyerRequest {
   purpose        Purpose
   category       Category
   type           PropertyType?
+  altTypes       PropertyType[] @default([]) @map("alt_types")
   cityId         String?       @map("city_id")
   areaId         String?       @map("area_id")
   budgetMax      Decimal?      @map("budget_max") @db.Decimal(18, 3)
@@ -431,6 +446,9 @@ model BuyerRequest {
   sizeMax        Int?          @map("size_max")
   floorMin       Int?          @map("floor_min")
   floorMax       Int?          @map("floor_max")
+  furnished      Boolean?
+  rentPayment    RentPayment?  @map("rent_payment")
+  leaseMonths    Int?          @map("lease_months")
   legalStatus    LegalStatus?  @map("legal_status")
   legalLevel     NeedLevel?    @map("legal_level")
   notes          String?

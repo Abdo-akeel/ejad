@@ -5,8 +5,9 @@ import { newTrackingCode } from "./crypto";
 import { audit, notify } from "./audit";
 import { rateOf } from "./settings";
 import { parseAmount } from "./accounting";
-import { assertArea, opt, zCategory, zInt, zLegal, zNum, zPurpose, zType } from "./properties";
+import { assertArea, cleanTerms, opt, rentTerms, zCategory, zInt, zLegal, zNum, zPurpose, zType } from "./properties";
 import { normalizePhone } from "@/lib/format";
+import { hasDetail } from "@/lib/labels";
 import type { RequestSource, RequestStatus } from "@/generated/prisma/enums";
 
 const need = z.enum(["mandatory", "preferred"]);
@@ -15,6 +16,7 @@ export const requestSchema = z
     purpose: zPurpose,
     category: zCategory,
     type: zType,
+    altTypes: z.array(zType).max(3, "ثلاثة أنواع إضافية على الأكثر").default([]),
     cityId: z.string("اختر المدينة").min(1, "اختر المدينة"),
     areaId: z.string("اختر المنطقة").min(1, "اختر المنطقة"),
     altAreaIds: z.array(z.string()).max(5, "خمس مناطق بديلة على الأكثر").default([]),
@@ -24,6 +26,7 @@ export const requestSchema = z
     sizeMax: opt(zInt(1, 10_000_000)),
     floorMin: opt(zInt(-5, 100)),
     floorMax: opt(zInt(-5, 100)),
+    ...rentTerms,
     legalStatus: opt(zLegal),
     legalLevel: opt(need),
     amenities: z.array(z.object({ key: z.string(), level: need })).default([]),
@@ -41,8 +44,11 @@ export const upsertBuyer = (tx: Tx, name: string, phone: string) => tx.buyer.ups
 async function values(i: RequestInput) {
   await assertArea(i.cityId, [i.areaId, ...i.altAreaIds]);
   const { altAreaIds, amenities, name: _n, phone: _p, budgetMax, ...rest } = i;
+  const altTypes = [...new Set(i.altTypes)].filter((t) => t !== i.type);
+  const types = [i.type, ...altTypes];
+  const floors = types.some((t) => hasDetail(t, "floor"));
   return {
-    data: { ...rest, legalLevel: i.legalStatus ? (i.legalLevel ?? "preferred") : null, budgetMax: parseAmount(budgetMax), fxRateSnapshot: await rateOf(i.currency) } as const,
+    data: { ...rest, altTypes, floorMin: floors ? i.floorMin : null, floorMax: floors ? i.floorMax : null, ...cleanTerms(i.purpose, types, i), legalLevel: i.legalStatus ? (i.legalLevel ?? "preferred") : null, budgetMax: parseAmount(budgetMax), fxRateSnapshot: await rateOf(i.currency) } as const,
     alt: [...new Set(altAreaIds)].filter((a) => a !== i.areaId).map((areaId) => ({ areaId })),
     amen: [...new Map(amenities.map((a) => [a.key, a])).values()].map((a) => ({ amenityKey: a.key, level: a.level })),
   };

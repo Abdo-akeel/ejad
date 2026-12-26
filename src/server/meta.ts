@@ -6,7 +6,7 @@ import { getMetaSecrets, rateOf } from "./settings";
 import { graph } from "./whatsapp";
 import { upsertBuyer } from "./requests";
 import { notify } from "./audit";
-import { PURPOSE, TYPE } from "@/lib/labels";
+import { PURPOSE, TYPE, TYPES_BY_CATEGORY } from "@/lib/labels";
 import { normalizePhone, toLatinDigits } from "@/lib/format";
 import type { PropertyType, Purpose } from "@/generated/prisma/enums";
 
@@ -78,7 +78,7 @@ export async function importLead(leadId: string, fields: LeadFields) {
   const extra = fields.filter((f) => !known.test(f.name)).map((f) => `${f.name}: ${f.values.join("، ")}`);
   if (cityName && !city) extra.push(`المدينة: ${cityName}`);
   if (areaName && !area) extra.push(`المنطقة: ${areaName}`);
-  const category = type && ["shop", "office", "office_apartment", "warehouse", "building"].includes(type) ? "commercial" : type && ["land", "farm"].includes(type) ? "investment" : "residential";
+  const category = (["residential", "commercial", "investment"] as const).find((c) => type && (TYPES_BY_CATEGORY[c] as readonly string[]).includes(type)) ?? "residential";
   try {
     const r = await db.$transaction(async (tx) => {
       const buyer = await upsertBuyer(tx, pick(fields, "full_name", "name", "اسم") || "عميل من Meta", phone);

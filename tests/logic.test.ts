@@ -8,11 +8,14 @@ import { importLead } from "@/server/meta";
 import { sendTemplate } from "@/server/whatsapp";
 import { roughBudget } from "@/server/dto";
 import { db } from "@/server/db";
+import { matchesFor } from "@/server/dto";
+import { propertySchema, updateProperty } from "@/server/properties";
+import { requestSchema, updateRequest } from "@/server/requests";
 import { normalizePhone, toLatinDigits } from "@/lib/format";
 import { addProperty, addRequest, reset, world, type World } from "./fixtures";
 
-const R: MatchRequest = { purpose: "sale", type: "apartment", cityId: "t", areaId: "a", altAreaIds: ["b"], budgetMax: 100000, currency: "LYD", sizeMin: 100, sizeMax: 150, floorMin: null, floorMax: null, legalStatus: null, legalLevel: null, amenities: [] };
-const P: MatchProperty = { purpose: "sale", type: "apartment", cityId: "t", areaId: "a", price: 95000, currency: "LYD", size: 120, floor: 1, legalStatus: null, amenities: ["elevator"] };
+const R: MatchRequest = { purpose: "sale", type: "apartment", altTypes: [], furnished: null, rentPayment: null, leaseMonths: null, cityId: "t", areaId: "a", altAreaIds: ["b"], budgetMax: 100000, currency: "LYD", sizeMin: 100, sizeMax: 150, floorMin: null, floorMax: null, legalStatus: null, legalLevel: null, amenities: [] };
+const P: MatchProperty = { purpose: "sale", type: "apartment", furnished: null, rentPayment: null, leaseMonths: null, cityId: "t", areaId: "a", price: 95000, currency: "LYD", size: 120, floor: 1, legalStatus: null, amenities: ["elevator"] };
 const go = (r: Partial<MatchRequest>, p: Partial<MatchProperty> = {}) => match({ ...R, ...r }, { ...P, ...p }, { LYD: 1, USD: 5 }, DEFAULTS.matching);
 
 test("المطابقة: الإلزامي يستبعد والمفضّل ينقص النسبة", () => {
@@ -84,6 +87,49 @@ test("شقة مكتبية: طلب يطابق عقاراً من نوعه في ا�
     expect(go({ purpose, type: "office_apartment" }, { purpose, type: "office_apartment" }).eligible).toBe(true);
     expect(go({ purpose, type: "office_apartment" }, { purpose, type: "apartment" }).eligible).toBe(false);
   }
+});
+test("النوع القريب يظهر بنسبة أقل، والأنواع الإضافية بنسبتها كاملة", async () => {
+  expect(go({ type: "office" }, { type: "office" }).score).toBe(100);
+  expect(go({ type: "office" }, { type: "office_apartment" })).toMatchObject({ eligible: true, score: 85 });
+  expect(go({ type: "office_apartment" }, { type: "office" })).toMatchObject({ eligible: true, score: 85 });
+  expect(go({ type: "house", altTypes: ["villa"] }, { type: "villa" })).toMatchObject({ eligible: true, score: 100 });
+  expect(go({ type: "house", altTypes: ["villa"] }, { type: "apartment" }).eligible).toBe(false);
+
+  const o = { category: "commercial", purpose: "rent", price: "3000" } as const;
+  const near = await addProperty(w, null, w.admin.id, { ...o, type: "office_apartment" });
+  const exact = await addProperty(w, null, w.admin.id, { ...o, type: "office" });
+  const shop = await addProperty(w, null, w.admin.id, { ...o, type: "shop" });
+  const ids = async (q: Parameters<typeof addRequest>[1]) => (await matchesFor((await addRequest(w, { category: "commercial", purpose: "rent", budgetMax: "3000", ...q })).id)).map((m) => m.property.id);
+  expect(await ids({ phone: "0919990001", type: "office" })).toEqual([exact.id, near.id]);
+  expect((await ids({ phone: "0919990002", type: "shop", altTypes: ["office"] })).sort()).toEqual([exact.id, near.id, shop.id].sort());
+});
+test("شروط الإيجار: تفضيل يغيّر النسبة ولا يستبعد، ولا أثر لها في البيع", () => {
+  const rent = { purpose: "rent", furnished: true, rentPayment: "quarterly", leaseMonths: 12 } as const;
+  expect(go(rent, { purpose: "rent", furnished: true, rentPayment: "monthly", leaseMonths: 6 }).score).toBe(100);
+  const bad = go(rent, { purpose: "rent", furnished: false, rentPayment: "annual", leaseMonths: 24 });
+  expect(bad.eligible).toBe(true);
+  expect(bad.score).toBeLessThan(100);
+  expect(bad.notes.map((n) => n.text)).toEqual(expect.arrayContaining(["غير مفروش", "يطلب مقدّماً أكبر", "يطلب مدة عقد أطول"]));
+  expect(go({ ...rent, purpose: "sale" }).score).toBe(100);
+});
+test("ما لا معنى له في النوع أو الغرض لا يُحفظ", async () => {
+  const terms = { furnished: true, rentPayment: "annual", leaseMonths: 12 } as const;
+  const land = await addProperty(w, null, w.admin.id, { category: "investment", type: "land", rooms: 3, bathrooms: 1, floor: 2, ...terms });
+  expect(land).toMatchObject({ rooms: null, bathrooms: null, floor: null, furnished: null, rentPayment: null, leaseMonths: null });
+  const flat = await addProperty(w, null, w.admin.id, { purpose: "rent", rooms: 3, ...terms });
+  expect(flat).toMatchObject({ rooms: 3, floor: 2, ...terms });
+  await updateProperty(w.admin.id, flat.id, { price: "1000", currency: "LYD", rentPayment: "monthly" });
+  expect(await db.property.findUniqueOrThrow({ where: { id: flat.id } })).toMatchObject({ furnished: null, rentPayment: "monthly", leaseMonths: null });
+  await expect(db.property.update({ where: { id: land.id }, data: { leaseMonths: 6 } })).rejects.toThrow(/properties_rent_terms/);
+
+  const base = { purpose: "rent", category: "residential", type: "house", altTypes: ["villa", "house", "villa"], cityId: w.city.id, areaId: w.areaA.id, budgetMax: "2000", currency: "LYD", name: "سالم", phone: "0919990003", furnished: "no", rentPayment: "", leaseMonths: "6", floorMin: "1" };
+  const r = await addRequest(w, requestSchema.parse(base));
+  expect(await db.buyerRequest.findUniqueOrThrow({ where: { id: r.id } })).toMatchObject({ type: "house", altTypes: ["villa"], furnished: false, rentPayment: null, leaseMonths: 6, floorMin: null });
+  await updateRequest(w.admin.id, r.id, requestSchema.parse({ ...base, purpose: "sale", altTypes: [] }));
+  expect(await db.buyerRequest.findUniqueOrThrow({ where: { id: r.id } })).toMatchObject({ altTypes: [], furnished: null, leaseMonths: null });
+  expect(requestSchema.safeParse({ ...base, altTypes: ["villa", "floor", "apartment", "rest_house"] }).success).toBe(false);
+  expect(requestSchema.safeParse({ ...base, leaseMonths: "7" }).success).toBe(false);
+  expect(propertySchema.shape.furnished.parse("")).toBeUndefined();
 });
 test("SLA: تنبيه واحد لكل تأخير", async () => {
   const r = await addRequest(w, { phone: "0927770001" });

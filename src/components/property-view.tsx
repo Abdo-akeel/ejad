@@ -1,6 +1,6 @@
 import type { PublicProperty } from "@/server/dto";
 import type { ReactNode } from "react";
-import { CATEGORY, LEGAL, PURPOSE_OFFER, TYPE } from "@/lib/labels";
+import { CATEGORY, LEGAL, PURPOSE_OFFER, rentRows, TYPE } from "@/lib/labels";
 import { money, num } from "@/lib/format";
 import { Mark, Num, Specs } from "./ui";
 
@@ -39,6 +39,7 @@ export function PropertySpecs({ p }: { p: PublicProperty }) {
   if (p.rooms != null) rows.push(["الغرف", <Num>{p.rooms}</Num>]);
   if (p.bathrooms != null) rows.push(["الحمامات", <Num>{p.bathrooms}</Num>]);
   if (p.floor != null) rows.push(["الطابق", p.floor === 0 ? "أرضي" : <Num>{p.floor}</Num>]);
+  rows.push(...rentRows(p));
   rows.push(["التصنيف", CATEGORY[p.category]]);
   if (p.legalStatus) rows.push(["الوضع القانوني", LEGAL[p.legalStatus]]);
   return (

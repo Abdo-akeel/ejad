@@ -1,7 +1,8 @@
 "use client";
 import { useState, type ReactNode } from "react";
 import type { Refs } from "@/server/refs";
-import { Field } from "./ui";
+import { FURNISHED, LEASE, options, RENT_PAYMENT } from "@/lib/labels";
+import { Field, Select } from "./ui";
 
 /** قائمة المدن مجمّعة حسب مناطق ليبيا */
 export function CityOptions({ cities }: { cities: Refs["cities"] }) {
@@ -89,6 +90,25 @@ export function CityArea({ cities, children }: { cities: Refs["cities"]; childre
       </Field>
       {children}
     </>
+  );
+}
+
+/** شروط الإيجار في نموذج العقار، للإضافة والتعديل */
+export function RentTerms({ furnishable, values }: { furnishable: boolean; values?: { furnished: string; rentPayment: string; leaseMonths: string } }) {
+  return (
+    <div className="grid gap-4 sm:grid-cols-3">
+      <Field label="طريقة الدفع">
+        <Select name="rentPayment" empty="غير محدد" options={options(RENT_PAYMENT)} defaultValue={values?.rentPayment} />
+      </Field>
+      <Field label="أقل مدة عقد">
+        <Select name="leaseMonths" empty="غير محدد" options={options(LEASE)} defaultValue={values?.leaseMonths} />
+      </Field>
+      {furnishable && (
+        <Field label="الفرش">
+          <Select name="furnished" empty="غير محدد" options={options(FURNISHED)} defaultValue={values?.furnished} />
+        </Field>
+      )}
+    </div>
   );
 }
 

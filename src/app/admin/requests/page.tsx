@@ -4,7 +4,7 @@ import { Badge, Empty, Num, PageHead, Select } from "@/components/ui";
 import { requireRole } from "@/server/auth";
 import { db, type Prisma } from "@/server/db";
 import { ago, money, toLatinDigits } from "@/lib/format";
-import { options, PURPOSE, REQUEST_STATUS, SOURCE, TYPE } from "@/lib/labels";
+import { options, PURPOSE, REQUEST_STATUS, SOURCE, wantedLabel } from "@/lib/labels";
 import type { RequestStatus } from "@/generated/prisma/enums";
 
 export default async function Requests({ searchParams }: { searchParams: Promise<Query> }) {
@@ -24,7 +24,7 @@ export default async function Requests({ searchParams }: { searchParams: Promise
       orderBy: { createdAt: "desc" },
       skip: (page - 1) * PAGE,
       take: PAGE,
-      select: { id: true, trackingCode: true, purpose: true, type: true, budgetMax: true, currency: true, status: true, source: true, createdAt: true, buyer: { select: { name: true } }, city: { select: { name: true } }, area: { select: { name: true } }, _count: { select: { items: true } } },
+      select: { id: true, trackingCode: true, purpose: true, type: true, altTypes: true, category: true, budgetMax: true, currency: true, status: true, source: true, createdAt: true, buyer: { select: { name: true } }, city: { select: { name: true } }, area: { select: { name: true } }, _count: { select: { items: true } } },
     }),
     db.buyerRequest.count({ where }),
     db.region.findMany({ orderBy: { sort: "asc" } }),
@@ -56,7 +56,7 @@ export default async function Requests({ searchParams }: { searchParams: Promise
                   </span>
                 </span>
                 <span>
-                  {PURPOSE[r.purpose]} {r.type ? TYPE[r.type] : "(النوع ناقص)"}، {[r.city?.name, r.area?.name].filter(Boolean).join("، ") || "المدينة ناقصة"}
+                  {PURPOSE[r.purpose]} {r.type ? wantedLabel(r) : "(النوع ناقص)"}، {[r.city?.name, r.area?.name].filter(Boolean).join("، ") || "المدينة ناقصة"}
                   <span className="block text-sm text-muted">{r.budgetMax ? `حتى ${money(String(r.budgetMax), r.currency)}` : "الميزانية ناقصة"}</span>
                 </span>
                 <span className="flex items-center gap-3 sm:justify-end">

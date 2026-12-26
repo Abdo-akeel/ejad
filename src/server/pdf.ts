@@ -5,7 +5,7 @@ import sharp from "sharp";
 import { db } from "./db";
 import { toPublicProperty } from "./dto";
 import { get, put } from "./storage";
-import { CATEGORY, LEGAL, PURPOSE, PURPOSE_OFFER, TYPE } from "@/lib/labels";
+import { CATEGORY, LEGAL, PURPOSE, PURPOSE_OFFER, rentRows, TYPE, wantedLabel } from "@/lib/labels";
 import { fmtDate, money } from "@/lib/format";
 
 const esc = (s: unknown) => String(s ?? "").replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
@@ -30,7 +30,7 @@ export async function offerHtml(batchId: string) {
     select: {
       sentAt: true,
       note: true,
-      request: { select: { trackingCode: true, purpose: true, category: true, type: true, budgetMax: true, currency: true, buyer: { select: { name: true } }, city: { select: { name: true } }, area: { select: { name: true } } } },
+      request: { select: { trackingCode: true, purpose: true, category: true, type: true, altTypes: true, budgetMax: true, currency: true, buyer: { select: { name: true } }, city: { select: { name: true } }, area: { select: { name: true } } } },
       items: {
         orderBy: { matchScore: "desc" },
         select: {
@@ -39,7 +39,7 @@ export async function offerHtml(batchId: string) {
           currency: true,
           property: {
             select: {
-              id: true, code: true, purpose: true, category: true, type: true, price: true, currency: true, size: true, rooms: true, bathrooms: true, floor: true, legalStatus: true, highlights: true, description: true,
+              id: true, code: true, purpose: true, category: true, type: true, price: true, currency: true, size: true, rooms: true, bathrooms: true, floor: true, furnished: true, rentPayment: true, leaseMonths: true, legalStatus: true, highlights: true, description: true,
               city: { select: { name: true } },
               area: { select: { name: true } },
               amenities: { select: { amenity: { select: { name: true } } }, orderBy: { amenity: { sort: "asc" } } },
@@ -60,6 +60,7 @@ export async function offerHtml(batchId: string) {
         p.rooms != null && ["الغرف", ltr(p.rooms)],
         p.bathrooms != null && ["الحمامات", ltr(p.bathrooms)],
         p.floor != null && ["الطابق", p.floor === 0 ? "أرضي" : ltr(p.floor)],
+        ...rentRows(p),
         p.legalStatus && ["الوضع القانوني", LEGAL[p.legalStatus]],
         ["التصنيف", CATEGORY[p.category]],
       ].filter(Boolean) as [string, string][];
@@ -77,7 +78,7 @@ export async function offerHtml(batchId: string) {
     }),
   );
   const logo = uri(await sharp(await asset("brand/logo.png")).png().toBuffer(), "image/png");
-  const want = [`${PURPOSE[r.purpose]} ${r.type ? TYPE[r.type] : CATEGORY[r.category]}`, [r.city?.name, r.area?.name].filter(Boolean).join("، "), r.budgetMax && `الميزانية حتى ${money(String(r.budgetMax), r.currency)}`].filter(Boolean) as string[];
+  const want = [`${PURPOSE[r.purpose]} ${wantedLabel(r)}`, [r.city?.name, r.area?.name].filter(Boolean).join("، "), r.budgetMax && `الميزانية حتى ${money(String(r.budgetMax), r.currency)}`].filter(Boolean) as string[];
   return `<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><title>عروض إيجاد ${esc(r.trackingCode)}</title><style>${await fonts()}
   @page{size:A4;margin:0}*{box-sizing:border-box;margin:0}body{font-family:var(--brand-font);color:#222624;font-size:12pt;line-height:1.7;-webkit-print-color-adjust:exact}
   .page{width:210mm;height:296.8mm;padding:16mm;position:relative;overflow:hidden;break-after:page}.page:last-child{break-after:auto}

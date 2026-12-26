@@ -5,7 +5,7 @@ import { audit, notify } from "./audit";
 import { rateOf } from "./settings";
 import { processImage } from "./storage";
 import { parseAmount } from "./accounting";
-import { CATEGORY, LEGAL, PURPOSE, TYPE } from "@/lib/labels";
+import { CATEGORY, FURNISHED, hasDetail, LEASE, LEGAL, PURPOSE, RENT_PAYMENT, TYPE } from "@/lib/labels";
 import { toLatinDigits } from "@/lib/format";
 
 const keys = <T extends object>(o: T) => Object.keys(o) as [Extract<keyof T, string>, ...Extract<keyof T, string>[]];
@@ -16,6 +16,18 @@ export const zPurpose = z.enum(keys(PURPOSE), "اختر الغرض");
 export const zCategory = z.enum(keys(CATEGORY), "اختر التصنيف");
 export const zType = z.enum(keys(TYPE), "اختر نوع العقار");
 export const zLegal = z.enum(keys(LEGAL));
+export const rentTerms = {
+  furnished: opt(z.enum(keys(FURNISHED)).transform((v) => v === "yes")),
+  rentPayment: opt(z.enum(keys(RENT_PAYMENT), "اختر طريقة الدفع")),
+  leaseMonths: opt(zInt(1, 120).refine((n) => n in LEASE, "اختر مدة العقد من القائمة")),
+};
+type Terms = { [K in keyof typeof rentTerms]?: z.infer<(typeof rentTerms)[K]> };
+/** شروط الإيجار لا معنى لها في البيع، والفرش لا معنى له في الأرض والمخزن */
+export const cleanTerms = (purpose: string, types: string[], i: Terms) => ({
+  furnished: purpose === "rent" && types.some((t) => hasDetail(t, "furnished")) ? (i.furnished ?? null) : null,
+  rentPayment: purpose === "rent" ? (i.rentPayment ?? null) : null,
+  leaseMonths: purpose === "rent" ? (i.leaseMonths ?? null) : null,
+});
 
 export const propertySchema = z.object({
   purpose: zPurpose,
@@ -29,6 +41,7 @@ export const propertySchema = z.object({
   rooms: opt(zInt(0, 200)),
   bathrooms: opt(zInt(0, 100)),
   floor: opt(zInt(-5, 100)),
+  ...rentTerms,
   legalStatus: opt(zLegal),
   highlights: opt(z.string().max(300)),
   description: opt(z.string().max(2000)),
@@ -53,16 +66,16 @@ export async function assertArea(cityId: string, areaIds: string[]) {
 function assertNoPhone(...texts: (string | undefined)[]) {
   if (LEAK.test(toLatinDigits(texts.map((t) => t ?? "").join("\n")))) throw new UserError("الوصف يظهر للعميل. احذف منه أرقام الهواتف وضعها في الخانة السرية.");
 }
-export const propertyPatch = propertySchema.pick({ price: true, currency: true, highlights: true, description: true, exactAddressSecret: true, ownerContactSecret: true });
-/** تصحيح السعر والنصوص. العروض المرسلة سابقاً تبقى بلقطة سعرها */
+export const propertyPatch = propertySchema.pick({ price: true, currency: true, highlights: true, description: true, exactAddressSecret: true, ownerContactSecret: true, furnished: true, rentPayment: true, leaseMonths: true });
+/** تصحيح السعر وشروط الإيجار والنصوص. العروض المرسلة سابقاً تبقى بلقطة سعرها */
 export async function updateProperty(userId: string, id: string, i: z.infer<typeof propertyPatch>) {
   assertNoPhone(i.highlights, i.description);
   const price = parseAmount(i.price);
-  const old = await db.property.findUniqueOrThrow({ where: { id }, select: { price: true, currency: true } });
+  const old = await db.property.findUniqueOrThrow({ where: { id }, select: { price: true, currency: true, purpose: true, type: true } });
   const repriced = !old.price.eq(price) || old.currency !== i.currency;
   await db.property.update({
     where: { id },
-    data: { highlights: i.highlights ?? null, description: i.description ?? null, exactAddressSecret: i.exactAddressSecret ?? null, ownerContactSecret: i.ownerContactSecret ?? null, ...(repriced && { price, currency: i.currency, fxRateSnapshot: await rateOf(i.currency) }) },
+    data: { ...cleanTerms(old.purpose, [old.type], i), highlights: i.highlights ?? null, description: i.description ?? null, exactAddressSecret: i.exactAddressSecret ?? null, ownerContactSecret: i.ownerContactSecret ?? null, ...(repriced && { price, currency: i.currency, fxRateSnapshot: await rateOf(i.currency) }) },
   });
   await audit(userId, "property.update", "property", id, repriced ? { from: `${old.price} ${old.currency}`, to: `${price} ${i.currency}` } : undefined);
 }
@@ -86,6 +99,10 @@ export async function createProperty(actor: { userId: string; officeId: string |
     const p = await tx.property.create({
       data: {
         ...rest,
+        rooms: hasDetail(input.type, "rooms") ? input.rooms : null,
+        bathrooms: hasDetail(input.type, "bathrooms") ? input.bathrooms : null,
+        floor: hasDetail(input.type, "floor") ? input.floor : null,
+        ...cleanTerms(input.purpose, [input.type], input),
         code,
         price,
         fxRateSnapshot: fx,

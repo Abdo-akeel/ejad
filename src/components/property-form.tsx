@@ -2,9 +2,9 @@
 import { ImagePlus, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { Result } from "@/lib/result";
-import { CATEGORY, LEGAL, options, PURPOSE_OFFER, TYPE, TYPES_BY_CATEGORY } from "@/lib/labels";
+import { CATEGORY, hasDetail, LEGAL, options, PURPOSE_OFFER, TYPE, TYPES_BY_CATEGORY } from "@/lib/labels";
 import type { Refs } from "@/server/refs";
-import { Choice, CityArea, Money } from "./fields";
+import { Choice, CityArea, Money, RentTerms } from "./fields";
 import { ActionForm, Notice } from "./form";
 import { Field, Num, Select } from "./ui";
 
@@ -43,6 +43,7 @@ export function PropertyForm(props: { refs: Refs; action: (fd: FormData) => Prom
 function Inner({ refs, action, offices, onDone }: { refs: Refs; action: (fd: FormData) => Promise<Result>; offices?: { value: string; label: string }[]; onDone: (r: Result) => void }) {
   const [purpose, setPurpose] = useState("sale");
   const [category, setCategory] = useState("residential");
+  const [type, setType] = useState("");
   const [images, setImages] = useState<{ file: File; url: string }[]>([]);
   const [busy, setBusy] = useState(false);
   const live = useRef(images);
@@ -58,6 +59,7 @@ function Inner({ refs, action, offices, onDone }: { refs: Refs; action: (fd: For
     }
     setBusy(false);
   }
+  const details = ([["rooms", "الغرف"], ["bathrooms", "الحمامات"], ["floor", "الطابق"]] as const).filter(([n]) => hasDetail(type, n));
   async function submit(fd: FormData) {
     if (busy) return { ok: false as const, error: "انتظر حتى تجهز الصور." };
     images.forEach((i) => fd.append("images", i.file));
@@ -74,10 +76,10 @@ function Inner({ refs, action, offices, onDone }: { refs: Refs; action: (fd: For
         </Field>
       )}
       <Choice legend="الغرض" name="purpose" options={options(PURPOSE_OFFER)} value={purpose} onChange={setPurpose} />
-      <Choice legend="التصنيف" name="category" options={options(CATEGORY)} value={category} onChange={setCategory} />
+      <Choice legend="التصنيف" name="category" options={options(CATEGORY)} value={category} onChange={(x) => (setCategory(x), setType(""))} />
       <div className="grid gap-4 sm:grid-cols-2">
         <Field label="نوع العقار">
-          <Select key={category} name="type" required empty="اختر النوع" options={options(TYPE, TYPES_BY_CATEGORY[category as keyof typeof TYPES_BY_CATEGORY])} />
+          <Select name="type" required value={type} onChange={(e) => setType(e.target.value)} empty="اختر النوع" options={options(TYPE, TYPES_BY_CATEGORY[category as keyof typeof TYPES_BY_CATEGORY])} />
         </Field>
         <Money label={purpose === "rent" ? "الإيجار الشهري" : "السعر"} name="price" currencies={refs.currencies} />
         <CityArea cities={refs.cities} />
@@ -88,17 +90,16 @@ function Inner({ refs, action, offices, onDone }: { refs: Refs; action: (fd: For
           <Select name="legalStatus" empty="غير محدد" options={options(LEGAL)} />
         </Field>
       </div>
-      <div className="grid grid-cols-3 gap-3">
-        {[
-          ["rooms", "الغرف"],
-          ["bathrooms", "الحمامات"],
-          ["floor", "الطابق"],
-        ].map(([n, l]) => (
-          <Field key={n} label={l} hint={n === "floor" ? "الأرضي = 0" : undefined}>
-            <input name={n} inputMode="numeric" dir="ltr" className="field text-end" />
-          </Field>
-        ))}
-      </div>
+      {details.length > 0 && (
+        <div className="grid grid-cols-3 gap-3">
+          {details.map(([n, l]) => (
+            <Field key={n} label={l} hint={n === "floor" ? "الأرضي = 0" : undefined}>
+              <input name={n} inputMode="numeric" dir="ltr" className="field text-end" />
+            </Field>
+          ))}
+        </div>
+      )}
+      {purpose === "rent" && <RentTerms furnishable={hasDetail(type, "furnished")} />}
       <fieldset>
         <legend className="label">المرافق المتوفرة</legend>
         <div className="flex flex-wrap gap-2">

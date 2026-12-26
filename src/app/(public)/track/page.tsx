@@ -8,7 +8,7 @@ import { Badge, Card, Empty, Field, Num, PageHead } from "@/components/ui";
 import { getRole } from "@/server/auth";
 import { clientRequest } from "@/server/dto";
 import { fmtDate, fmtDateTime, money } from "@/lib/format";
-import { CATEGORY, PURPOSE, RESPONSE, TYPE, VIEWING } from "@/lib/labels";
+import { PURPOSE, RESPONSE, VIEWING, wantedLabel } from "@/lib/labels";
 
 export const metadata: Metadata = { title: "متابعة طلبي", robots: { index: false } };
 
@@ -47,7 +47,7 @@ export default async function Track() {
         title={`أهلاً ${r.buyerName}`}
         sub={
           <>
-            طلب {PURPOSE[r.purpose]} {r.type ? TYPE[r.type] : CATEGORY[r.category]}
+            طلب {PURPOSE[r.purpose]} {wantedLabel(r)}
             {r.city && `، ${r.city}`}
             {r.area && `، ${r.area}`}
             {r.budgetMax && `. حتى ${money(r.budgetMax, r.currency)}`}

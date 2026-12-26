@@ -6,7 +6,7 @@ import { requireRole } from "@/server/auth";
 import { db } from "@/server/db";
 import { overdue } from "@/server/sla";
 import { ago, fmtDateTime } from "@/lib/format";
-import { PURPOSE, RESPONSE, TYPE } from "@/lib/labels";
+import { PURPOSE, RESPONSE, TYPE, wantedLabel } from "@/lib/labels";
 
 export default async function AdminHome() {
   const s = await requireRole("admin");
@@ -14,7 +14,7 @@ export default async function AdminHome() {
   const [late, open, fresh, review, viewings, replies] = await Promise.all([
     overdue(now),
     db.buyerRequest.count({ where: { status: { notIn: ["won", "lost"] } } }),
-    db.buyerRequest.findMany({ where: { status: "new" }, orderBy: { createdAt: "asc" }, take: 6, select: { id: true, trackingCode: true, purpose: true, type: true, createdAt: true, buyer: { select: { name: true } }, city: { select: { name: true } } } }),
+    db.buyerRequest.findMany({ where: { status: "new" }, orderBy: { createdAt: "asc" }, take: 6, select: { id: true, trackingCode: true, purpose: true, type: true, altTypes: true, category: true, createdAt: true, buyer: { select: { name: true } }, city: { select: { name: true } } } }),
     db.property.findMany({ where: { reviewedAt: null, status: "internal_matching" }, orderBy: { createdAt: "asc" }, take: 6, select: { id: true, code: true, type: true, createdAt: true, office: { select: { name: true } } } }),
     db.viewing.findMany({ where: { OR: [{ status: "requested" }, { status: "confirmed", scheduledAt: { gte: new Date(now.getTime() - 6 * 3600e3) } }] }, orderBy: [{ scheduledAt: { sort: "asc", nulls: "first" } }], take: 6, select: { id: true, status: true, scheduledAt: true, property: { select: { code: true } }, request: { select: { buyer: { select: { name: true } } } } } }),
     db.dispatchItem.findMany({ where: { respondedAt: { not: null } }, orderBy: { respondedAt: "desc" }, take: 6, select: { id: true, response: true, respondedAt: true, requestId: true, property: { select: { code: true } }, request: { select: { buyer: { select: { name: true } } } } } }),
@@ -60,7 +60,7 @@ export default async function AdminHome() {
       <div className="grid gap-5 lg:grid-cols-2">
         <Panel title="طلبات تنتظر أول اتصال" href="/admin/requests?status=new" empty="لا طلبات جديدة.">
           {fresh.map((r) => (
-            <Row key={r.id} href={`/admin/requests/${r.id}`} main={r.buyer.name} sub={[`${PURPOSE[r.purpose]} ${r.type ? TYPE[r.type] : "غير محدد النوع"}`, r.city?.name].filter(Boolean).join("، ")} end={ago(r.createdAt)} />
+            <Row key={r.id} href={`/admin/requests/${r.id}`} main={r.buyer.name} sub={[`${PURPOSE[r.purpose]} ${r.type ? wantedLabel(r) : "غير محدد النوع"}`, r.city?.name].filter(Boolean).join("، ")} end={ago(r.createdAt)} />
           ))}
         </Panel>
         <Panel title="عقارات تنتظر المراجعة" href="/admin/properties?review=1" empty="لا عقارات تنتظر المراجعة.">

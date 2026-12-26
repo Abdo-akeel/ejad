@@ -1,6 +1,7 @@
 import "server-only";
 import { db, type Prisma } from "./db";
 import { getSetting } from "./settings";
+import { acceptedTypes } from "@/lib/labels";
 
 /**
  * المنفذ الوحيد لقراءة العقارات والطلبات. كل دور له select صريح:
@@ -20,6 +21,9 @@ const publicProperty = {
   rooms: true,
   bathrooms: true,
   floor: true,
+  furnished: true,
+  rentPayment: true,
+  leaseMonths: true,
   legalStatus: true,
   highlights: true,
   description: true,
@@ -43,6 +47,9 @@ export function toPublicProperty(p: PublicRow) {
     rooms: p.rooms,
     bathrooms: p.bathrooms,
     floor: p.floor,
+    furnished: p.furnished,
+    rentPayment: p.rentPayment,
+    leaseMonths: p.leaseMonths,
     legalStatus: p.legalStatus,
     highlights: p.highlights,
     description: p.description,
@@ -69,6 +76,7 @@ export async function clientRequest(requestId: string) {
       purpose: true,
       category: true,
       type: true,
+      altTypes: true,
       budgetMax: true,
       currency: true,
       createdAt: true,
@@ -90,6 +98,7 @@ export async function clientRequest(requestId: string) {
     purpose: r.purpose,
     category: r.category,
     type: r.type,
+    altTypes: r.altTypes,
     budgetMax: r.budgetMax && Number(r.budgetMax),
     currency: r.currency,
     createdAt: r.createdAt,
@@ -154,10 +163,14 @@ export async function partnerRequests(officeId: string) {
       purpose: true,
       category: true,
       type: true,
+      altTypes: true,
       budgetMax: true,
       currency: true,
       sizeMin: true,
       sizeMax: true,
+      furnished: true,
+      rentPayment: true,
+      leaseMonths: true,
       searchingAt: true,
       city: { select: { name: true } },
       area: { select: { name: true } },
@@ -171,10 +184,14 @@ export async function partnerRequests(officeId: string) {
     purpose: r.purpose,
     category: r.category,
     type: r.type,
+    altTypes: r.altTypes,
     budget: r.budgetMax ? roughBudget(Number(r.budgetMax)) : null,
     currency: r.currency,
     sizeMin: r.sizeMin,
     sizeMax: r.sizeMax,
+    furnished: r.furnished,
+    rentPayment: r.rentPayment,
+    leaseMonths: r.leaseMonths,
     since: r.searchingAt,
     city: r.city?.name ?? null,
     area: r.area?.name ?? null,
@@ -234,7 +251,7 @@ export async function matchesFor(requestId: string) {
     getSetting("matching"),
     rateMap(),
     db.property.findMany({
-      where: { status: { in: ["internal_matching", "public"] }, purpose: r.purpose, ...(r.type && { type: r.type }), ...(r.cityId && { cityId: r.cityId }) },
+      where: { status: { in: ["internal_matching", "public"] }, purpose: r.purpose, ...(r.type && { type: { in: acceptedTypes(r) } }), ...(r.cityId && { cityId: r.cityId }) },
       select: {
         ...publicProperty,
         cityId: true,

@@ -4,6 +4,7 @@ import { Back, PageHead } from "@/components/ui";
 import { requireRole } from "@/server/auth";
 import { adminRequest } from "@/server/dto";
 import { refs } from "@/server/refs";
+import { furnishedKey } from "@/lib/labels";
 
 const s = (v: unknown) => (v == null ? "" : String(v));
 export default async function EditRequest({ params }: { params: Promise<{ id: string }> }) {
@@ -23,6 +24,7 @@ export default async function EditRequest({ params }: { params: Promise<{ id: st
           purpose: r.purpose,
           category: r.category,
           type: s(r.type),
+          altTypes: r.altTypes,
           cityId: s(r.cityId),
           areaId: s(r.areaId),
           altAreaIds: r.altAreas.map((a) => a.areaId),
@@ -32,6 +34,9 @@ export default async function EditRequest({ params }: { params: Promise<{ id: st
           sizeMax: s(r.sizeMax),
           floorMin: s(r.floorMin),
           floorMax: s(r.floorMax),
+          furnished: furnishedKey(r.furnished),
+          rentPayment: s(r.rentPayment),
+          leaseMonths: s(r.leaseMonths),
           legalStatus: s(r.legalStatus),
           legalLevel: r.legalLevel ?? "preferred",
           amenities: Object.fromEntries(r.amenities.map((a) => [a.amenityKey, a.level])),

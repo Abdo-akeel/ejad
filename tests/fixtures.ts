@@ -36,7 +36,7 @@ export const addProperty = (w: World, officeId: string | null, userId: string, o
 
 export async function addRequest(w: World, o: Partial<RequestInput> = {}, searching = true) {
   const r = await createRequest(
-    { purpose: "sale", category: "residential", type: "apartment", cityId: w.city.id, areaId: w.areaA.id, altAreaIds: [], budgetMax: "320000", currency: "LYD", amenities: [], name: "زبون سري", phone: "0921234567", ...o },
+    { purpose: "sale", category: "residential", type: "apartment", cityId: w.city.id, areaId: w.areaA.id, altTypes: [], altAreaIds: [], budgetMax: "320000", currency: "LYD", amenities: [], name: "زبون سري", phone: "0921234567", ...o },
     "web",
   );
   if (searching) await setStatus(w.admin.id, r.id, "searching");

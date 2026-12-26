@@ -3,7 +3,7 @@ import { useRouter } from "next/navigation";
 import { useRef, useState, useTransition } from "react";
 import { submitRequest } from "@/app/actions/public";
 import { adminSaveRequest } from "@/app/actions/admin";
-import { CATEGORY, LEGAL, options, PURPOSE, TYPE, TYPES_BY_CATEGORY } from "@/lib/labels";
+import { CATEGORY, FURNISHED, hasDetail, LEASE, LEGAL, options, PURPOSE, RENT_PAYMENT, TYPE, TYPES_BY_CATEGORY } from "@/lib/labels";
 import { normalizePhone, toLatinDigits } from "@/lib/format";
 import type { Refs } from "@/server/refs";
 import { Choice, CityOptions, CurrencyPick } from "./fields";
@@ -16,6 +16,7 @@ export type RequestDraft = {
   purpose: string;
   category: string;
   type: string;
+  altTypes: string[];
   cityId: string;
   areaId: string;
   altAreaIds: string[];
@@ -25,6 +26,9 @@ export type RequestDraft = {
   sizeMax: string;
   floorMin: string;
   floorMax: string;
+  furnished: string;
+  rentPayment: string;
+  leaseMonths: string;
   legalStatus: string;
   legalLevel: Level;
   amenities: Record<string, Level>;
@@ -32,9 +36,8 @@ export type RequestDraft = {
   name: string;
   phone: string;
 };
-const EMPTY: RequestDraft = { purpose: "sale", category: "residential", type: "", cityId: "", areaId: "", altAreaIds: [], budgetMax: "", currency: "LYD", sizeMin: "", sizeMax: "", floorMin: "", floorMax: "", legalStatus: "", legalLevel: "preferred", amenities: {}, notes: "", name: "", phone: "" };
+const EMPTY: RequestDraft = { purpose: "sale", category: "residential", type: "", altTypes: [], cityId: "", areaId: "", altAreaIds: [], budgetMax: "", currency: "LYD", sizeMin: "", sizeMax: "", floorMin: "", floorMax: "", furnished: "", rentPayment: "", leaseMonths: "", legalStatus: "", legalLevel: "preferred", amenities: {}, notes: "", name: "", phone: "" };
 const STEPS = ["ماذا تبحث؟ وأين؟", "الميزانية والمواصفات", "بيانات التواصل"];
-const HAS_FLOOR = ["apartment", "office", "office_apartment", "floor"];
 
 export function RequestForm({ refs, mode, id, initial }: { refs: Refs; mode: "public" | "admin"; id?: string; initial?: RequestDraft }) {
   const [v, setV] = useState<RequestDraft>(initial ?? EMPTY);
@@ -47,6 +50,11 @@ export function RequestForm({ refs, mode, id, initial }: { refs: Refs; mode: "pu
   const set = <K extends keyof RequestDraft>(k: K, val: RequestDraft[K]) => setV((o) => ({ ...o, [k]: val }));
   const text = (k: "budgetMax" | "sizeMin" | "sizeMax" | "floorMin" | "floorMax" | "notes" | "name" | "phone") => ({ value: v[k], onChange: (e: { target: { value: string } }) => set(k, e.target.value) });
   const areas = refs.cities.find((c) => c.id === v.cityId)?.areas ?? [];
+
+  const types = [v.type, ...v.altTypes];
+  const floors = types.some((t) => hasDetail(t, "floor"));
+  const furnishable = types.some((t) => hasDetail(t, "furnished"));
+  const typeOptions = options(TYPE, [...new Set([...TYPES_BY_CATEGORY[v.category as keyof typeof TYPES_BY_CATEGORY], ...types.filter(Boolean)])]);
 
   const problem = (s: number) => {
     if (s === 0) return !v.type ? "اختر نوع العقار." : !v.cityId ? "اختر المدينة." : !v.areaId ? "اختر الحي." : "";
@@ -64,7 +72,6 @@ export function RequestForm({ refs, mode, id, initial }: { refs: Refs; mode: "pu
     const err = problem(2);
     setError(err);
     if (err) return;
-    const floors = HAS_FLOOR.includes(v.type);
     const input = { ...v, ...(!floors && { floorMin: "", floorMax: "" }), amenities: Object.entries(v.amenities).map(([key, level]) => ({ key, level })) };
     start(async () => {
       try {
@@ -129,8 +136,29 @@ export function RequestForm({ refs, mode, id, initial }: { refs: Refs; mode: "pu
         {step === 0 && (
           <div className="grid gap-5">
             <Choice legend="الغرض" name="purpose" options={options(PURPOSE)} value={v.purpose} onChange={(x) => set("purpose", x)} />
-            <Choice legend="التصنيف" name="category" options={options(CATEGORY)} value={v.category} onChange={(x) => setV((o) => ({ ...o, category: x, type: "" }))} />
-            <Choice legend="نوع العقار" name="type" options={options(TYPE, [...new Set([...TYPES_BY_CATEGORY[v.category as keyof typeof TYPES_BY_CATEGORY], ...(v.type ? [v.type] : [])])])} value={v.type} onChange={(x) => set("type", x)} />
+            <Choice legend="التصنيف" name="category" options={options(CATEGORY)} value={v.category} onChange={(x) => setV((o) => ({ ...o, category: x, type: "", altTypes: [] }))} />
+            <Choice legend="نوع العقار" name="type" options={typeOptions} value={v.type} onChange={(x) => setV((o) => ({ ...o, type: x, altTypes: o.altTypes.filter((t) => t !== x) }))} />
+            {v.type && (
+              <fieldset>
+                <legend className="label">
+                  أنواع أخرى تقبلها (اختياري، حتى <Num>3</Num>)
+                </legend>
+                <div className="flex flex-wrap gap-2">
+                  {typeOptions
+                    .filter((t) => t.value !== v.type)
+                    .map((t) => {
+                      const on = v.altTypes.includes(t.value);
+                      const full = !on && v.altTypes.length >= 3;
+                      return (
+                        <label key={t.value} className={`chip ${full ? "opacity-45" : ""}`}>
+                          <input type="checkbox" name="altTypes" value={t.value} className="sr-only" checked={on} disabled={full} onChange={() => set("altTypes", on ? v.altTypes.filter((x) => x !== t.value) : [...v.altTypes, t.value])} />
+                          {t.label}
+                        </label>
+                      );
+                    })}
+                </div>
+              </fieldset>
+            )}
             <div className="grid gap-4 sm:grid-cols-2">
               <Field label="المدينة">
                 <select className="field" value={v.cityId} onChange={(e) => setV((o) => ({ ...o, cityId: e.target.value, areaId: "", altAreaIds: [] }))}>
@@ -187,7 +215,7 @@ export function RequestForm({ refs, mode, id, initial }: { refs: Refs; mode: "pu
               <Field label="أعلى مساحة (م²)">
                 <input inputMode="numeric" dir="ltr" className="field text-end" {...text("sizeMax")} />
               </Field>
-              {HAS_FLOOR.includes(v.type) && (
+              {floors && (
                 <>
                   <Field label="من الطابق" hint="الأرضي = 0">
                     <input inputMode="numeric" dir="ltr" className="field text-end" {...text("floorMin")} />
@@ -198,6 +226,21 @@ export function RequestForm({ refs, mode, id, initial }: { refs: Refs; mode: "pu
                 </>
               )}
             </div>
+            {v.purpose === "rent" && (
+              <div className="grid gap-4 sm:grid-cols-3">
+                <Field label="أقصى دفع مقدّم يناسبك">
+                  <Select options={options(RENT_PAYMENT)} empty="لا يهم" value={v.rentPayment} onChange={(e) => set("rentPayment", e.target.value)} />
+                </Field>
+                <Field label="مدة العقد">
+                  <Select options={options(LEASE)} empty="لا يهم" value={v.leaseMonths} onChange={(e) => set("leaseMonths", e.target.value)} />
+                </Field>
+                {furnishable && (
+                  <Field label="الفرش">
+                    <Select options={options(FURNISHED)} empty="لا يهم" value={v.furnished} onChange={(e) => set("furnished", e.target.value)} />
+                  </Field>
+                )}
+              </div>
+            )}
             <div>
               <p className="label">المرافق</p>
               <p className="mb-2 text-sm text-muted">«إلزامي» يستبعد أي عقار لا يوفره. «مفضّل» يرفع ترتيبه فقط.</p>

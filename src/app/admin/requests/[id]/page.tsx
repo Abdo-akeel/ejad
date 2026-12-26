@@ -13,7 +13,7 @@ import { adminRequest, matchesFor } from "@/server/dto";
 import { refs } from "@/server/refs";
 import { nextStatuses } from "@/server/requests";
 import { ago, fmtDate, fmtDateTime, money } from "@/lib/format";
-import { CATEGORY, INVOICE_STATUS, INVOICE_TYPE, LEGAL, PURPOSE, REQUEST_STATUS, RESPONSE, SOURCE, TYPE, VIEWING, WA_STATUS } from "@/lib/labels";
+import { CATEGORY, INVOICE_STATUS, INVOICE_TYPE, LEGAL, PURPOSE, rentRows, REQUEST_STATUS, RESPONSE, SOURCE, TYPE, VIEWING, WA_STATUS, wantedLabel } from "@/lib/labels";
 
 const GO = { searching: "بدء البحث", offers_sent: "أُرسلت عروض", viewing: "نقل إلى المعاينة", negotiating: "نقل إلى التفاوض", won: "تمت الصفقة", new: "", lost: "" } as const;
 const MATCHABLE = ["searching", "offers_sent", "viewing", "negotiating"];
@@ -80,13 +80,14 @@ export default async function RequestDetails({ params }: { params: Promise<{ id:
             <Specs
               rows={[
                 ["الغرض", PURPOSE[r.purpose]],
-                ["النوع", r.type ? TYPE[r.type] : "ناقص"],
+                ["النوع", r.type ? wantedLabel(r) : "ناقص"],
                 ["التصنيف", CATEGORY[r.category]],
                 ["المكان", [r.city?.name, r.area?.name].filter(Boolean).join("، ") || "ناقص"],
                 ["أحياء بديلة", r.altAreas.map((a) => a.area.name).join("، ") || "لا يوجد"],
                 ["الميزانية", r.budgetMax ? `حتى ${money(String(r.budgetMax), r.currency)}` : "ناقصة"],
                 ["المساحة م²", range(r.sizeMin, r.sizeMax)],
                 ["الطابق", range(r.floorMin, r.floorMax)],
+                ...rentRows(r, "مدة العقد"),
                 ["الوضع القانوني", r.legalStatus ? `${LEGAL[r.legalStatus]} (${r.legalLevel === "mandatory" ? "إلزامي" : "مفضّل"})` : "لا يهم"],
               ]}
             />

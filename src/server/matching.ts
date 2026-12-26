@@ -1,8 +1,14 @@
-import type { LegalStatus, NeedLevel, PropertyType, Purpose } from "@/generated/prisma/enums";
+import type { LegalStatus, NeedLevel, PropertyType, Purpose, RentPayment } from "@/generated/prisma/enums";
+import { acceptedTypes, RENT_PAYMENT, TYPE, wantedTypes } from "@/lib/labels";
+
+/** عقار من نوع قريب يخسر هذه الحصة من نسبته، فيبقى بعد النوع المطلوب حين يتساويان */
+const SIMILAR_FACTOR = 0.85;
+const PAYMENTS = Object.keys(RENT_PAYMENT);
 
 export type MatchRequest = {
   purpose: Purpose;
   type: PropertyType | null;
+  altTypes: PropertyType[];
   cityId: string | null;
   areaId: string | null;
   altAreaIds: string[];
@@ -12,6 +18,9 @@ export type MatchRequest = {
   sizeMax: number | null;
   floorMin: number | null;
   floorMax: number | null;
+  furnished: boolean | null;
+  rentPayment: RentPayment | null;
+  leaseMonths: number | null;
   legalStatus: LegalStatus | null;
   legalLevel: NeedLevel | null;
   amenities: { key: string; level: NeedLevel }[];
@@ -25,6 +34,9 @@ export type MatchProperty = {
   currency: string;
   size: number;
   floor: number | null;
+  furnished: boolean | null;
+  rentPayment: RentPayment | null;
+  leaseMonths: number | null;
   legalStatus: LegalStatus | null;
   amenities: string[];
 };
@@ -41,7 +53,9 @@ export function match(r: MatchRequest, p: MatchProperty, rates: Record<string, n
   const note = (ok: boolean, text: string) => notes.push({ ok, text });
 
   if (r.purpose !== p.purpose) blockers.push("الغرض مختلف");
-  if (r.type && r.type !== p.type) blockers.push("نوع العقار مختلف");
+  const similar = !!r.type && !wantedTypes(r).includes(p.type);
+  if (similar && !acceptedTypes(r).includes(p.type)) blockers.push("نوع العقار مختلف");
+  else if (similar) note(false, `نوع قريب من المطلوب: ${TYPE[p.type]}`);
   if (r.cityId && r.cityId !== p.cityId) blockers.push("المدينة مختلفة");
 
   let price = w.price;
@@ -99,6 +113,17 @@ export function match(r: MatchRequest, p: MatchProperty, rates: Record<string, n
       note(has, has ? "الوضع القانوني مطابق" : "الوضع القانوني مختلف (مفضّل)");
     }
   }
+  // شروط الإيجار تفضيلات: ما لم يُسجَّل في العقار يُعامل كغير مطابق حتى يُسأل عنه المالك
+  const term = (known: boolean, ok: boolean, yes: string, no: string, unknown: string) => {
+    preferred++;
+    if (ok) met++;
+    note(ok, ok ? yes : known ? no : unknown);
+  };
+  if (r.purpose === "rent") {
+    if (r.furnished != null) term(p.furnished != null, p.furnished === r.furnished, r.furnished ? "مفروش" : "غير مفروش", r.furnished ? "غير مفروش" : "مفروش", "الفرش غير مسجل");
+    if (r.rentPayment) term(!!p.rentPayment, !!p.rentPayment && PAYMENTS.indexOf(p.rentPayment) <= PAYMENTS.indexOf(r.rentPayment), "طريقة الدفع مناسبة", "يطلب مقدّماً أكبر", "طريقة الدفع غير مسجلة");
+    if (r.leaseMonths) term(!!p.leaseMonths, !!p.leaseMonths && p.leaseMonths <= r.leaseMonths, "مدة العقد مناسبة", "يطلب مدة عقد أطول", "مدة العقد غير مسجلة");
+  }
   const amenities = preferred ? (w.amenities * met) / preferred : w.amenities;
 
   let floor = w.floor;
@@ -110,5 +135,5 @@ export function match(r: MatchRequest, p: MatchProperty, rates: Record<string, n
 
   const total = w.price + w.area + w.size + w.amenities + w.floor;
   const eligible = blockers.length === 0;
-  return { eligible, score: eligible ? Math.round(((price + area + size + amenities + floor) / total) * 100) : 0, blockers, notes };
+  return { eligible, score: eligible ? Math.round(((price + area + size + amenities + floor) / total) * 100 * (similar ? SIMILAR_FACTOR : 1)) : 0, blockers, notes };
 }
