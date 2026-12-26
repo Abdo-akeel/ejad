@@ -12,6 +12,8 @@
   "observability": { "enabled": true },
   "assets": { "directory": ".open-next/assets", "binding": "ASSETS" },
   "browser": { "binding": "BROWSER" },
+  // ما يُضاف من لوحة Cloudflare يبقى بعد كل نشر، ولو أُضيف نصاً عادياً لا سراً
+  "keep_vars": true,
   "vars": { "APP_URL": "https://ejad.abdalrahman199596.workers.dev", "SLA_INTERVAL_MINUTES": "0" },
   "durable_objects": {
     "bindings": [
