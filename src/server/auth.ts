@@ -73,11 +73,12 @@ export async function clientIp() {
 }
 /** عدّاد محاولات في قاعدة البيانات، يعمل مع أكثر من خادم */
 export async function rateLimit(key: string, max: number, minutes: number) {
+  const now = new Date();
   const rows = await db.$queryRaw<{ count: number }[]>`
-    INSERT INTO rate_limits(key, count, reset_at) VALUES (${key}, 1, now() + make_interval(mins => ${minutes}::int))
+    INSERT INTO rate_limits(key, count, reset_at) VALUES (${key}, 1, ${new Date(now.getTime() + minutes * 60e3)})
     ON CONFLICT (key) DO UPDATE SET
-      count = CASE WHEN rate_limits.reset_at < now() THEN 1 ELSE rate_limits.count + 1 END,
-      reset_at = CASE WHEN rate_limits.reset_at < now() THEN EXCLUDED.reset_at ELSE rate_limits.reset_at END
+      count = CASE WHEN rate_limits.reset_at < ${now} THEN 1 ELSE rate_limits.count + 1 END,
+      reset_at = CASE WHEN rate_limits.reset_at < ${now} THEN EXCLUDED.reset_at ELSE rate_limits.reset_at END
     RETURNING count`;
   if (rows[0].count > max) throw new UserError("محاولات كثيرة. انتظر قليلاً ثم حاول مرة أخرى.");
 }

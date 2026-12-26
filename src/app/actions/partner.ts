@@ -4,14 +4,18 @@ import { requireRole } from "@/server/auth";
 import { guard, str } from "@/server/action";
 import { db, UserError } from "@/server/db";
 import { audit, notify } from "@/server/audit";
-import { createProperty, parse, propertySchema } from "@/server/properties";
+import { createProperty, parse, receivePhoto, propertySchema } from "@/server/properties";
 import { partnerRequestWhere } from "@/server/dto";
-import type { Result } from "@/lib/result";
+import type { Result, Upload } from "@/lib/result";
 
+export async function partnerUploadPhoto(fd: FormData): Promise<Upload> {
+  const s = await requireRole("partner");
+  return guard(() => receivePhoto(s.userId, fd));
+}
 export async function partnerAddProperty(fd: FormData): Promise<Result> {
   const s = await requireRole("partner");
   return guard(async () => {
-    const p = await createProperty(s, parse(propertySchema, { ...Object.fromEntries(fd), amenities: fd.getAll("amenities") }), fd.getAll("images").filter((f): f is File => f instanceof File));
+    const p = await createProperty(s, parse(propertySchema, { ...Object.fromEntries(fd), amenities: fd.getAll("amenities") }), fd.getAll("photos").map(String));
     revalidatePath("/partner");
     return { ok: true, message: `حُفظ العقار بالكود ${p.code}. هو مخفي عن العموم، وتراجعه إيجاد قبل عرضه على الزبائن المطابقين.` };
   });

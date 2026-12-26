@@ -1,4 +1,4 @@
-import { adminAddProperty } from "@/app/actions/admin";
+import { adminAddProperty, adminUploadPhoto } from "@/app/actions/admin";
 import { PropertyForm } from "@/components/property-form";
 import { Back, PageHead } from "@/components/ui";
 import { requireRole } from "@/server/auth";
@@ -12,7 +12,7 @@ export default async function NewProperty() {
     <div className="max-w-2xl">
       <Back href="/admin/properties">العقارات</Back>
       <PageHead title="عقار جديد" />
-      <PropertyForm refs={lists} action={adminAddProperty} offices={offices.map((o) => ({ value: o.id, label: o.name }))} />
+      <PropertyForm refs={lists} action={adminAddProperty} upload={adminUploadPhoto} offices={offices.map((o) => ({ value: o.id, label: o.name }))} />
     </div>
   );
 }

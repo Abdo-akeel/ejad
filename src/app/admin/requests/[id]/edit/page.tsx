@@ -4,7 +4,7 @@ import { Back, PageHead } from "@/components/ui";
 import { requireRole } from "@/server/auth";
 import { adminRequest } from "@/server/dto";
 import { refs } from "@/server/refs";
-import { furnishedKey } from "@/lib/labels";
+import { furnishedKey, typeKeys } from "@/lib/labels";
 
 const s = (v: unknown) => (v == null ? "" : String(v));
 export default async function EditRequest({ params }: { params: Promise<{ id: string }> }) {
@@ -25,7 +25,7 @@ export default async function EditRequest({ params }: { params: Promise<{ id: st
           purpose: r.purpose,
           category: r.category,
           type: s(r.type),
-          altTypes: r.altTypes,
+          altTypes: typeKeys(r.altTypes),
           cityId: s(r.cityId),
           areaId: s(r.areaId),
           altAreaIds: r.altAreas.map((a) => a.areaId),

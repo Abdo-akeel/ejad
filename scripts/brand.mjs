@@ -51,5 +51,5 @@ if (fs.existsSync(local)) {
   }
 }
 css.push(`:root{--brand-font:${family},"Tajawal",system-ui,sans-serif}`);
-fs.writeFileSync("src/styles/brand-fonts.css", `/* ملف مولّد: npm run brand */\n${css.join("\n")}\n`);
+for (const f of ["src/styles/brand-fonts.css", "public/fonts/brand-fonts.css"]) fs.writeFileSync(f, `/* ملف مولّد: npm run brand */\n${css.join("\n")}\n`);
 console.log(`brand ready, font: ${family}`);

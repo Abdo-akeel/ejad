@@ -2,8 +2,8 @@ import type { NextConfig } from "next";
 
 const config: NextConfig = {
   poweredByHeader: false,
-  serverExternalPackages: ["sharp", "puppeteer-core", "pg"],
-  experimental: { serverActions: { bodySizeLimit: "40mb" } },
+  serverExternalPackages: ["puppeteer-core"],
+  experimental: { serverActions: { bodySizeLimit: "13mb" } },
   async headers() {
     return [
       {

@@ -3,7 +3,7 @@ import { one, PAGE, Pager, pageOf, type Query } from "@/components/pager";
 import { Photo, propertyTitle } from "@/components/property-view";
 import { Badge, Empty, Num, PageHead, Select } from "@/components/ui";
 import { requireRole } from "@/server/auth";
-import { db, type Prisma } from "@/server/db";
+import { db, searchText, type Prisma } from "@/server/db";
 import { getSetting } from "@/server/settings";
 import { isStale, staleWhere } from "@/server/sla";
 import { ago, money, num } from "@/lib/format";
@@ -13,7 +13,7 @@ import type { PropertyStatus, PropertyType, Purpose } from "@/generated/prisma/e
 export default async function Properties({ searchParams }: { searchParams: Promise<Query> }) {
   await requireRole("admin");
   const q = await searchParams;
-  const [status, purpose, type, region, text, page] = [one(q, "status"), one(q, "purpose"), one(q, "type"), one(q, "region"), one(q, "q"), pageOf(q)];
+  const [status, purpose, type, region, text, page] = [one(q, "status"), one(q, "purpose"), one(q, "type"), one(q, "region"), searchText(one(q, "q")), pageOf(q)];
   const where: Prisma.PropertyWhereInput = {
     ...(status in PROPERTY_STATUS && { status: status as PropertyStatus }),
     ...(purpose in PURPOSE_OFFER && { purpose: purpose as Purpose }),
@@ -21,7 +21,7 @@ export default async function Properties({ searchParams }: { searchParams: Promi
     ...(region && { city: { regionId: region } }),
     ...(one(q, "review") && { reviewedAt: null, status: "internal_matching" }),
     ...(one(q, "stale") && (await staleWhere())),
-    ...(text && { OR: [{ code: { contains: text.toUpperCase() } }, { office: { name: { contains: text, mode: "insensitive" } } }, { area: { name: { contains: text } } }, { city: { name: { contains: text } } }] }),
+    ...(text && { OR: [{ code: { contains: text.toUpperCase() } }, { office: { name: { contains: text } } }, { area: { name: { contains: text } } }, { city: { name: { contains: text } } }] }),
   };
   const [rows, total, regions, staleCount, sla] = await Promise.all([
     db.property.findMany({

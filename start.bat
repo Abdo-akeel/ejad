@@ -3,7 +3,7 @@ chcp 65001 >nul
 cd /d "%~dp0"
 where node >nul 2>nul
 if errorlevel 1 (
-  echo Node.js 22 is required. Opening nodejs.org ...
+  echo Node.js 22.16 or newer is required. Opening nodejs.org ...
   start https://nodejs.org
   pause
   exit /b 1

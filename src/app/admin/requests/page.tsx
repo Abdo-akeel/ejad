@@ -2,7 +2,7 @@ import Link from "next/link";
 import { one, PAGE, Pager, pageOf, type Query } from "@/components/pager";
 import { Badge, Empty, Num, PageHead, Select } from "@/components/ui";
 import { requireRole } from "@/server/auth";
-import { db, type Prisma } from "@/server/db";
+import { db, searchText, type Prisma } from "@/server/db";
 import { ago, toLatinDigits } from "@/lib/format";
 import { budgetText, options, PURPOSE, REQUEST_STATUS, SERIOUSNESS, SERIOUSNESS_HINT, SOURCE, wantedLabel } from "@/lib/labels";
 import type { RequestSeriousness, RequestStatus } from "@/generated/prisma/enums";
@@ -10,14 +10,14 @@ import type { RequestSeriousness, RequestStatus } from "@/generated/prisma/enums
 export default async function Requests({ searchParams }: { searchParams: Promise<Query> }) {
   await requireRole("admin");
   const q = await searchParams;
-  const [status, region, serious, text, page] = [one(q, "status"), one(q, "region"), one(q, "seriousness"), toLatinDigits(one(q, "q")), pageOf(q)];
+  const [status, region, serious, text, page] = [one(q, "status"), one(q, "region"), one(q, "seriousness"), searchText(toLatinDigits(one(q, "q"))), pageOf(q)];
   // الهاتف محفوظ بالصيغة الدولية، فيُبحث عنه بلا الصفر الأول
   const digits = text.replace(/\D/g, "").replace(/^0+/, "");
   const where: Prisma.BuyerRequestWhereInput = {
     ...(status === "open" ? { status: { notIn: ["won", "lost"] } } : status in REQUEST_STATUS ? { status: status as RequestStatus } : {}),
     ...(serious === "none" ? { seriousness: null } : serious in SERIOUSNESS ? { seriousness: serious as RequestSeriousness } : {}),
     ...(region && { city: { regionId: region } }),
-    ...(text && { OR: [{ trackingCode: { contains: text.toUpperCase() } }, { buyer: { name: { contains: text, mode: "insensitive" } } }, ...(digits.length > 2 ? [{ buyer: { phone: { contains: digits } } }] : [])] }),
+    ...(text && { OR: [{ trackingCode: { contains: text.toUpperCase() } }, { buyer: { name: { contains: text } } }, ...(digits.length > 2 ? [{ buyer: { phone: { contains: digits } } }] : [])] }),
   };
   const [rows, total, regions] = await Promise.all([
     db.buyerRequest.findMany({

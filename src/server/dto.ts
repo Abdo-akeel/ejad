@@ -1,7 +1,7 @@
 import "server-only";
 import { db, type Prisma } from "./db";
 import { getSetting } from "./settings";
-import { acceptedTypes, matchText } from "@/lib/labels";
+import { acceptedTypes, matchText, typeKeys } from "@/lib/labels";
 
 /**
  * المنفذ الوحيد لقراءة العقارات والطلبات. كل دور له select صريح:
@@ -100,7 +100,7 @@ export async function clientRequest(requestId: string) {
     purpose: r.purpose,
     category: r.category,
     type: r.type,
-    altTypes: r.altTypes,
+    altTypes: typeKeys(r.altTypes),
     budgetMax: r.budgetMax && Number(r.budgetMax),
     budgetPeriod: r.budgetPeriod,
     currency: r.currency,
@@ -188,7 +188,7 @@ export async function partnerRequests(officeId: string) {
     purpose: r.purpose,
     category: r.category,
     type: r.type,
-    altTypes: r.altTypes,
+    altTypes: typeKeys(r.altTypes),
     budget: r.budgetMax ? roughBudget(Number(r.budgetMax)) : null,
     budgetPeriod: r.budgetPeriod,
     currency: r.currency,
@@ -275,6 +275,7 @@ export async function matchesFor(requestId: string) {
   const names = Object.fromEntries(amenities.map((a) => [a.key, a.name]));
   const req = {
     ...r,
+    altTypes: typeKeys(r.altTypes),
     budgetMax: r.budgetMax && Number(r.budgetMax),
     altAreaIds: r.altAreas.map((a) => a.areaId),
     amenities: r.amenities.map((a) => ({ key: a.amenityKey, level: a.level })),

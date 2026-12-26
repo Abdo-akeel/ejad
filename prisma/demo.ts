@@ -7,7 +7,7 @@ import { db } from "../src/server/db";
 import { hashPassword } from "../src/server/crypto";
 import { dispatch, respond } from "../src/server/dispatch";
 import { matchesFor } from "../src/server/dto";
-import { createProperty, type PropertyInput } from "../src/server/properties";
+import { createProperty, storePhoto, type PropertyInput } from "../src/server/properties";
 import { createRequest, setStatus, type RequestInput } from "../src/server/requests";
 import { tripoliToday } from "../src/lib/format";
 
@@ -34,12 +34,12 @@ const stock = { userId: admin.id, officeId: null };
 
 const hero = await readFile("public/brand/hero.webp");
 const crops = [[0, 0, 780, 585], [150, 60, 520, 390], [180, 360, 480, 340], [420, 200, 360, 420]];
-const photos = async (n: number) =>
-  Promise.all(crops.slice(0, n).map(async ([left, top, width, height], i) => new File([new Uint8Array(await sharp(hero).extract({ left, top, width, height }).jpeg().toBuffer())], `${i}.jpg`, { type: "image/jpeg" })));
+const photos = async (userId: string, n: number) =>
+  Promise.all(crops.slice(0, n).map(async ([left, top, width, height]) => storePhoto(userId, await sharp(hero).extract({ left, top, width, height }).jpeg().toBuffer())));
 
 type P = Omit<PropertyInput, "cityId" | "areaId" | "currency" | "category"> & { at: [string, string]; category?: PropertyInput["category"]; by: typeof stock | typeof tripoli; photos: number; show?: boolean; raw?: boolean };
 const add = async ({ at, by, photos: n, show, raw, ...p }: P) => {
-  const row = await createProperty(by, { category: "residential", ...p, currency: "LYD", ...(await area(...at)) }, await photos(n));
+  const row = await createProperty(by, { category: "residential", ...p, currency: "LYD", ...(await area(...at)) }, await photos(by.userId, n));
   if (!raw) await db.property.update({ where: { id: row.id }, data: { reviewedAt: new Date(), ...(show && { status: "public" as const }) } });
   return row;
 };
