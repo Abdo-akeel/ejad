@@ -49,8 +49,12 @@ export type Overdue = Awaited<ReturnType<typeof overdue>>[number];
 /** عقارات متاحة لم يؤكد أحد توفرها ضمن المدة المضبوطة */
 export async function staleWhere(now = new Date()) {
   const { confirmDays } = await getSetting("sla");
-  return { status: { in: ["internal_matching", "public"] }, lastConfirmedAt: { lt: new Date(now.getTime() - confirmDays * 86400e3) } } satisfies Prisma.PropertyWhereInput;
+  return { status: { in: ["internal_matching", "public"] }, lastAvailabilityConfirmedAt: { lt: new Date(now.getTime() - confirmDays * 86400e3) } } satisfies Prisma.PropertyWhereInput;
 }
+
+/** للتنبيه البصري بجانب العقار، بالشرط نفسه */
+export const isStale = (p: { status: string; lastAvailabilityConfirmedAt: Date }, confirmDays: number, now = Date.now()) =>
+  (p.status === "internal_matching" || p.status === "public") && p.lastAvailabilityConfirmedAt.getTime() < now - confirmDays * 86400e3;
 
 export async function runSlaCheck(now = new Date()) {
   const late = await overdue(now);

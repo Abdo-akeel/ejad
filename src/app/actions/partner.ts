@@ -21,7 +21,7 @@ export async function partnerAddProperty(fd: FormData): Promise<Result> {
 export async function partnerConfirm(id: string): Promise<Result> {
   const s = await requireRole("partner");
   return guard(async () => {
-    const r = await db.property.updateMany({ where: { id, officeId: s.officeId, status: { in: ["internal_matching", "public"] } }, data: { lastConfirmedAt: new Date() } });
+    const r = await db.property.updateMany({ where: { id, officeId: s.officeId, status: { in: ["internal_matching", "public"] } }, data: { lastAvailabilityConfirmedAt: new Date() } });
     if (!r.count) throw new UserError("العقار غير موجود.");
     return { ok: true, message: "شكراً، سجلنا أنه ما زال متاحاً." };
   });

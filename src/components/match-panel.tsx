@@ -16,6 +16,7 @@ export type MatchRow = {
   office: string | null;
   reviewed: boolean;
   confirmed: string;
+  stale: boolean;
   score: number;
   eligible: boolean;
   blockers: string[];
@@ -84,7 +85,7 @@ export function MatchPanel({ requestId, rows, canSend, why }: { requestId: strin
                     {r.title}، {r.place}. <b>{r.price}</b>
                   </p>
                   <p className="text-sm text-muted">
-                    {r.office ?? "مخزون إيجاد"}. أُرسل <Num>{r.sentCount}</Num> مرة لكل العملاء. آخر تأكيد توفر {r.confirmed}.
+                    {r.office ?? "مخزون إيجاد"}. أُرسل <Num>{r.sentCount}</Num> مرة لكل العملاء.{!r.stale && ` آخر تأكيد توفر ${r.confirmed}.`}
                   </p>
                   <div className="mt-2 flex flex-wrap gap-1.5">
                     {r.sentToClient && (
@@ -93,6 +94,7 @@ export function MatchPanel({ requestId, rows, canSend, why }: { requestId: strin
                         سبق إرساله لهذا العميل: {r.sentToClient}
                       </Badge>
                     )}
+                    {r.stale && <Badge tone="alert">أكّد التوفر: آخر تأكيد {r.confirmed}</Badge>}
                     {r.suggested && <Badge tone="olive">رشّحه المكتب</Badge>}
                     {!r.reviewed && (
                       <Link href={`/admin/properties/${r.id}`}>

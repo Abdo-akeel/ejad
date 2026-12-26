@@ -1,7 +1,7 @@
 import "server-only";
 import { z } from "zod";
 import { db, UserError, type Tx } from "./db";
-import { newTrackingCode } from "./crypto";
+import { newTrackingCode, newTrackingToken } from "./crypto";
 import { audit, notify } from "./audit";
 import { rateOf } from "./settings";
 import { parseAmount } from "./accounting";
@@ -21,6 +21,7 @@ export const requestSchema = z
     areaId: z.string("اختر المنطقة").min(1, "اختر المنطقة"),
     altAreaIds: z.array(z.string()).max(5, "خمس مناطق بديلة على الأكثر").default([]),
     budgetMax: zNum.pipe(z.string("أدخل الميزانية").min(1, "أدخل الميزانية")),
+    budgetPeriod: opt(z.enum(["monthly", "annual"])),
     currency: z.string().min(1),
     sizeMin: opt(zInt(1, 10_000_000)),
     sizeMax: opt(zInt(1, 10_000_000)),
@@ -41,14 +42,14 @@ export type RequestInput = z.infer<typeof requestSchema>;
 /** الاسم المسجل سابقاً لا يتغير من نموذج عام، فقد يكتب أحد رقم غيره */
 export const upsertBuyer = (tx: Tx, name: string, phone: string) => tx.buyer.upsert({ where: { phone }, create: { name, phone }, update: {} });
 
-async function values(i: RequestInput) {
-  await assertArea(i.cityId, [i.areaId, ...i.altAreaIds]);
+async function values(i: RequestInput, keepCityId?: string | null) {
+  await assertArea(i.cityId, [i.areaId, ...i.altAreaIds], keepCityId);
   const { altAreaIds, amenities, name: _n, phone: _p, budgetMax, ...rest } = i;
   const altTypes = [...new Set(i.altTypes)].filter((t) => t !== i.type);
   const types = [i.type, ...altTypes];
   const floors = types.some((t) => hasDetail(t, "floor"));
   return {
-    data: { ...rest, altTypes, floorMin: floors ? i.floorMin : null, floorMax: floors ? i.floorMax : null, ...cleanTerms(i.purpose, types, i), legalLevel: i.legalStatus ? (i.legalLevel ?? "preferred") : null, budgetMax: parseAmount(budgetMax), fxRateSnapshot: await rateOf(i.currency) } as const,
+    data: { ...rest, altTypes, floorMin: floors ? i.floorMin : null, floorMax: floors ? i.floorMax : null, ...cleanTerms(i.purpose, types, i), legalLevel: i.legalStatus ? (i.legalLevel ?? "preferred") : null, budgetMax: parseAmount(budgetMax), budgetPeriod: i.purpose === "rent" ? (i.budgetPeriod ?? "monthly") : null, fxRateSnapshot: await rateOf(i.currency) } as const,
     alt: [...new Set(altAreaIds)].filter((a) => a !== i.areaId).map((areaId) => ({ areaId })),
     amen: [...new Map(amenities.map((a) => [a.key, a])).values()].map((a) => ({ amenityKey: a.key, level: a.level })),
   };
@@ -61,16 +62,17 @@ export async function createRequest(i: RequestInput, source: RequestSource, user
   return db.$transaction(async (tx) => {
     const buyer = await upsertBuyer(tx, i.name, phone);
     const r = await tx.buyerRequest.create({
-      data: { ...v.data, buyerId: buyer.id, trackingCode: newTrackingCode(), source, altAreas: { create: v.alt }, amenities: { create: v.amen } },
+      data: { ...v.data, buyerId: buyer.id, trackingCode: newTrackingCode(), trackingToken: newTrackingToken(), source, altAreas: { create: v.alt }, amenities: { create: v.amen } },
     });
     if (source !== "admin") await notify({ type: "request", title: "طلب عميل جديد", body: `الطلب ${r.trackingCode} ينتظر أول اتصال.`, href: `/admin/requests/${r.id}` }, tx);
     await audit(userId, "request.create", "buyer_request", r.id, { source }, tx);
-    return { id: r.id, trackingCode: r.trackingCode, phone, name: buyer.name };
+    return { id: r.id, trackingCode: r.trackingCode, trackingToken: r.trackingToken, phone, name: buyer.name };
   });
 }
 
 export async function updateRequest(userId: string, id: string, i: RequestInput) {
-  const v = await values(i);
+  const old = await db.buyerRequest.findUniqueOrThrow({ where: { id }, select: { cityId: true } });
+  const v = await values(i, old.cityId);
   await db.$transaction(async (tx) => {
     await tx.requestArea.deleteMany({ where: { requestId: id } });
     await tx.requestAmenity.deleteMany({ where: { requestId: id } });

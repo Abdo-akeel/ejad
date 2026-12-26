@@ -8,6 +8,7 @@ import { track } from "./pixel";
 type R = "interested" | "viewing_requested" | "rejected";
 export function OfferResponse({ itemId, response }: { itemId: string; response: R | "pending" }) {
   const [asking, setAsking] = useState(false);
+  const [other, setOther] = useState<string | null>(null);
   const [error, setError] = useState("");
   const [pending, start] = useTransition();
   const router = useRouter();
@@ -49,11 +50,22 @@ export function OfferResponse({ itemId, response }: { itemId: string; response: 
           <p className="mb-2 text-sm font-semibold">ما السبب؟ نستخدمه لتحسين العروض القادمة.</p>
           <div className="flex flex-wrap gap-2">
             {REJECT_REASONS.map((x) => (
-              <button key={x} type="button" disabled={pending} className="chip" onClick={() => send("rejected", x)}>
+              <button key={x} type="button" disabled={pending} aria-pressed={x === "أخرى" ? other != null : undefined} className="chip" onClick={() => (x === "أخرى" ? setOther(other ?? "") : send("rejected", x))}>
                 {x}
               </button>
             ))}
           </div>
+          {other != null && (
+            <div className="mt-3 flex flex-wrap items-end gap-2">
+              <label className="min-w-0 flex-1">
+                <span className="label">ما السبب الآخر؟ (اختياري)</span>
+                <input className="field" maxLength={200} value={other} onChange={(e) => setOther(e.target.value)} />
+              </label>
+              <button type="button" disabled={pending} className="btn btn-primary" onClick={() => send("rejected", other.trim() ? `أخرى: ${other.trim()}` : "أخرى")}>
+                إرسال
+              </button>
+            </div>
+          )}
         </fieldset>
       )}
       {error && (

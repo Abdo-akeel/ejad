@@ -1,39 +1,50 @@
-import { saveContact, saveMeta } from "@/app/actions/admin";
+import { saveMeta } from "@/app/actions/admin";
+import Link from "next/link";
 import { ActionForm } from "@/components/form";
-import { Badge, Card, Field, Num, PageHead, Scroll } from "@/components/ui";
+import { Badge, Card, Empty, Field, Num, PageHead, Scroll } from "@/components/ui";
 import { requireRole } from "@/server/auth";
 import { db } from "@/server/db";
 import { getSetting } from "@/server/settings";
-import { waReady } from "@/server/whatsapp";
+import { waConfigured } from "@/server/whatsapp";
 import { fmtDateTime } from "@/lib/format";
 import { WA_STATUS } from "@/lib/labels";
 
 const EVENT = { sending: "قيد الإرسال", sent: "أُرسل", failed: "فشل" } as Record<string, string>;
 export default async function Integrations() {
   await requireRole("admin");
-  const [meta, brand, messages, events] = await Promise.all([
+  const [meta, features, messages, events] = await Promise.all([
     getSetting("meta"),
-    getSetting("brand"),
+    getSetting("features"),
     db.whatsappMessage.findMany({ orderBy: { createdAt: "desc" }, take: 20 }),
     db.metaEvent.findMany({ orderBy: { createdAt: "desc" }, take: 20 }),
   ]);
+  if (!features.whatsappApi && !features.metaPixel)
+    return (
+      <>
+        <PageHead title="التكاملات" />
+        <Empty title="التكاملات موقوفة في الإطلاق الأول">
+          فعّلها من{" "}
+          <Link href="/admin/settings#features" className="link">
+            الميزات في الإعدادات
+          </Link>
+          .
+        </Empty>
+      </>
+    );
+  const ready = features.whatsappApi && waConfigured();
   const site = process.env.APP_URL ?? "";
   const on = (ok: boolean) => <Badge tone={ok ? "olive" : "plain"}>{ok ? "مفعّل" : "غير مفعّل"}</Badge>;
   return (
     <>
       <PageHead title="التكاملات" />
       <div className="grid items-start gap-5 lg:grid-cols-2">
-        <Card title="رقم واتساب العام" action={on(!!brand.whatsapp)}>
-          <ActionForm action={saveContact} reset={false}>
-            <Field label="الرقم الظاهر في الموقع">
-              <input name="whatsapp" type="tel" required dir="ltr" defaultValue={brand.whatsapp && `+${brand.whatsapp}`} className="field text-end" />
-            </Field>
-          </ActionForm>
-        </Card>
-        <Card title="WhatsApp Business API" action={on(waReady())}>
-          <p>{waReady() ? "الرسائل تُرسل آلياً بالقوالب المعتمدة. عند أي فشل يظهر زر الإرسال اليدوي." : "الرسائل تُجهّز بنصها ويُرسلها المدير بزر واتساب. للإرسال الآلي اضبط WHATSAPP_TOKEN وWHATSAPP_PHONE_NUMBER_ID على الخادم."}</p>
+        {features.whatsappApi && (
+        <Card title="WhatsApp Business API" action={on(ready)}>
+          <p>{ready ? "الرسائل تُرسل آلياً بالقوالب المعتمدة. عند أي فشل يظهر زر الإرسال اليدوي." : "الرسائل تُجهّز بنصها ويُرسلها المدير بزر واتساب. للإرسال الآلي اضبط WHATSAPP_TOKEN وWHATSAPP_PHONE_NUMBER_ID على الخادم."}</p>
           <Hook url={`${site}/api/webhooks/whatsapp`} field="messages" />
         </Card>
+        )}
+        {features.metaPixel && (
         <Card title="Meta Pixel وCAPI وLead Ads" action={on(!!(meta.pixelId && meta.capiToken))} className="lg:col-span-2">
           <ActionForm action={saveMeta} className="grid gap-4 sm:grid-cols-2" reset={false}>
             <Field label="Pixel ID">
@@ -51,6 +62,7 @@ export default async function Integrations() {
           </ActionForm>
           <Hook url={`${site}/api/webhooks/meta`} field="leadgen" />
         </Card>
+        )}
         <Card title="آخر رسائل واتساب">
           {!messages.length && <p className="text-muted">لا رسائل بعد.</p>}
           <ul className="grid gap-2 text-sm">
@@ -62,6 +74,7 @@ export default async function Integrations() {
             ))}
           </ul>
         </Card>
+        {features.metaPixel && (
         <Card title="آخر أحداث Meta">
           {!events.length ? (
             <p className="text-muted">لا أحداث بعد.</p>
@@ -93,6 +106,7 @@ export default async function Integrations() {
             </Scroll>
           )}
         </Card>
+        )}
       </div>
     </>
   );

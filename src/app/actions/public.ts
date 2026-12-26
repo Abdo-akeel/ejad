@@ -26,9 +26,9 @@ export async function submitRequest(input: unknown) {
     const ctx = await browserCtx("/request");
     after(async () => {
       await sendCapi("Lead", eventId, { ...ctx, phone: r.phone, externalId: r.id });
-      if (waReady()) await sendTemplate("ejad_request_received", r.phone, [r.name, r.trackingCode], { requestId: r.id });
+      if (await waReady()) await sendTemplate("ejad_request_received", r.phone, [r.name, r.trackingCode, r.trackingToken], { requestId: r.id });
     });
-    return { ok: true as const, trackingCode: r.trackingCode, eventId };
+    return { ok: true as const, trackingCode: r.trackingCode, link: `${process.env.APP_URL ?? ""}/t/${r.trackingToken}`, eventId };
   });
 }
 

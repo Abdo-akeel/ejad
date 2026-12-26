@@ -29,7 +29,7 @@ const office = async (name: string, contactName: string, phone: string, email: s
   return { userId: o.users[0].id, officeId: o.id };
 };
 const tripoli = await office("مكتب تجريبي طرابلس", "مسؤول طرابلس", "218910000001", "tripoli@demo.ejad", [["طرابلس", "حي الأندلس"], ["طرابلس", "السراج"], ["طرابلس", "بن عاشور"]]);
-const benghazi = await office("مكتب تجريبي بنغازي", "مسؤول بنغازي", "218920000002", "benghazi@demo.ejad", [["بنغازي", "الفويهات الغربية"], ["بنغازي", "طابلينو"]]);
+const janzour = await office("مكتب تجريبي جنزور", "مسؤول جنزور", "218920000002", "janzour@demo.ejad", [["طرابلس", "جنزور"], ["طرابلس", "السياحية"]]);
 const stock = { userId: admin.id, officeId: null };
 
 const hero = await readFile("public/brand/hero.webp");
@@ -48,19 +48,19 @@ await add({ at: ["طرابلس", "حي الأندلس"], by: tripoli, photos: 4,
 await add({ at: ["طرابلس", "السراج"], by: tripoli, photos: 3, purpose: "sale", type: "apartment", price: "385000", size: 145, rooms: 3, bathrooms: 2, floor: 1, amenities: ["generator", "paved_road"], ...secret });
 await add({ at: ["طرابلس", "بن عاشور"], by: stock, photos: 2, purpose: "sale", type: "apartment", price: "470000", size: 180, rooms: 4, bathrooms: 2, floor: 5, amenities: ["elevator"], ...secret });
 await add({ at: ["طرابلس", "حي الأندلس"], by: stock, photos: 1, purpose: "sale", type: "apartment", price: "650000", size: 210, rooms: 4, bathrooms: 3, floor: 2, amenities: ["elevator", "solar"], show: true, ...secret });
-await add({ at: ["بنغازي", "الفويهات الغربية"], by: benghazi, photos: 3, purpose: "rent", type: "villa", price: "4500", size: 380, rooms: 5, bathrooms: 4, amenities: ["well", "private_parking", "generator"], ...secret });
-await add({ at: ["بنغازي", "طابلينو"], by: benghazi, photos: 0, purpose: "rent", type: "apartment", price: "1800", size: 130, rooms: 3, bathrooms: 1, floor: 2, amenities: [], raw: true, ...secret });
-await add({ at: ["مصراتة", "الزروق"], by: stock, photos: 2, purpose: "sale", type: "shop", category: "commercial", price: "290000", size: 90, floor: 0, amenities: ["paved_road"], show: true, ...secret });
-await add({ at: ["سبها", "المنشية"], by: stock, photos: 1, purpose: "sale", type: "house", price: "210000", size: 300, rooms: 5, bathrooms: 2, amenities: ["well"], show: true, ...secret });
+await add({ at: ["طرابلس", "جنزور"], by: janzour, photos: 3, purpose: "rent", type: "villa", price: "4500", size: 380, rooms: 5, bathrooms: 4, amenities: ["well", "private_parking", "generator"], ...secret });
+await add({ at: ["طرابلس", "السياحية"], by: janzour, photos: 0, purpose: "rent", type: "apartment", price: "1800", size: 130, rooms: 3, bathrooms: 1, floor: 2, amenities: [], raw: true, ...secret });
+await add({ at: ["طرابلس", "سوق الجمعة"], by: stock, photos: 2, purpose: "sale", type: "shop", category: "commercial", price: "290000", size: 90, floor: 0, amenities: ["paved_road"], show: true, ...secret });
+await add({ at: ["طرابلس", "عين زارة"], by: stock, photos: 1, purpose: "sale", type: "house", price: "210000", size: 300, rooms: 5, bathrooms: 2, amenities: ["well"], show: true, ...secret });
 
 await add({ at: ["طرابلس", "حي الأندلس"], by: tripoli, photos: 2, purpose: "rent", type: "office_apartment", category: "commercial", price: "2500", size: 140, rooms: 4, bathrooms: 2, floor: 2, furnished: true, rentPayment: "semiannual", leaseMonths: 12, amenities: ["elevator"], show: true, ...secret });
 
 type R = Partial<RequestInput> & { at: [string, string]; name: string; phone: string; budgetMax: string };
 const ask = async ({ at, ...r }: R) => createRequest({ purpose: "sale", category: "residential", type: "apartment", currency: "LYD", altTypes: [], altAreaIds: [], amenities: [], ...(await area(...at)), ...r }, "web");
 const r1 = await ask({ at: ["طرابلس", "حي الأندلس"], name: "عميل تجريبي أول", phone: "0911000001", budgetMax: "450000", sizeMin: 140, sizeMax: 200, amenities: [{ key: "generator", level: "mandatory" }, { key: "elevator", level: "preferred" }], altAreaIds: [(await area("طرابلس", "السراج")).areaId], notes: "يفضّل الأدوار الوسطى." });
-const r2 = await ask({ at: ["بنغازي", "الفويهات الغربية"], name: "عميل تجريبي ثانٍ", phone: "0921000002", purpose: "rent", type: "villa", budgetMax: "5000" });
-await ask({ at: ["سبها", "المنشية"], name: "عميل تجريبي ثالث", phone: "0941000003", type: "house", budgetMax: "200000" });
-await ask({ at: ["درنة", "باب طبرق"], name: "عميل تجريبي رابع", phone: "0921000004", type: "house", budgetMax: "260000" });
+const r2 = await ask({ at: ["طرابلس", "جنزور"], name: "عميل تجريبي ثانٍ", phone: "0921000002", purpose: "rent", type: "villa", budgetMax: "5000" });
+await ask({ at: ["طرابلس", "عين زارة"], name: "عميل تجريبي ثالث", phone: "0941000003", type: "house", budgetMax: "200000" });
+await ask({ at: ["طرابلس", "تاجوراء"], name: "عميل تجريبي رابع", phone: "0921000004", type: "house", budgetMax: "260000" });
 await setStatus(admin.id, r1.id, "searching");
 await setStatus(admin.id, r2.id, "searching");
 
@@ -78,6 +78,6 @@ const commission = await issueInvoice(admin.id, { type: "commission", requestId:
 await receiveInvoice(admin.id, { invoiceId: commission.id, amount: "5000", cashAccountId: cash.id, date: today });
 await createVoucher(admin.id, { kind: "payment", date: today, party: "ممول إعلانات", description: "إعلان تجريبي", amount: "750", currency: "LYD", cashAccountId: cash.id, counterAccountId: ads.id });
 
-console.log(`جاهز. المكاتب: tripoli@demo.ejad وbenghazi@demo.ejad، كلمة المرور ${PASSWORD}
+console.log(`جاهز. المكاتب: tripoli@demo.ejad وjanzour@demo.ejad (بعد تفعيل بوابة المكاتب من الإعدادات)، كلمة المرور ${PASSWORD}
 متابعة العميل: ${r1.trackingCode} مع 0001${sent.ok && !sent.pdf ? "\nتنبيه: لم يُولّد PDF، راجع CHROME_PATH" : ""}`);
 process.exit(0);

@@ -2,7 +2,7 @@
 import { Plus, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { addEntry } from "@/app/actions/admin";
-import { toLatinDigits } from "@/lib/format";
+import { currencyUnit, toLatinDigits } from "@/lib/format";
 import type { Refs } from "@/server/refs";
 import { CurrencyPick } from "./fields";
 import { ActionForm } from "./form";
@@ -68,8 +68,8 @@ export function JournalForm({ accounts, currencies, today }: { accounts: { value
         <Plus size={16} /> سطر
       </button>
       <p className={`rounded-lg px-3 py-2 text-sm ${ok ? "bg-olive-soft text-olive-deep" : "bg-warm"}`} aria-live="polite">
-        مدين <Num>{show(debit)}</Num>، دائن <Num>{show(credit)}</Num>.{" "}
-        {ok ? "متوازن." : debit !== credit && <>الفرق <Num>{show(debit > credit ? debit - credit : credit - debit)}</Num>.</>}
+        مدين <Num>{show(debit)}</Num> {currencyUnit(currency)}، دائن <Num>{show(credit)}</Num> {currencyUnit(currency)}.{" "}
+        {ok ? "متوازن." : debit !== credit && <>الفرق <Num>{show(debit > credit ? debit - credit : credit - debit)}</Num> {currencyUnit(currency)}.</>}
       </p>
     </ActionForm>
   );

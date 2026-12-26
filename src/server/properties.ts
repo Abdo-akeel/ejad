@@ -57,9 +57,10 @@ export function parse<S extends z.ZodType>(schema: S, data: unknown): z.infer<S>
   if (!r.success) throw new UserError(r.error.issues[0].message);
   return r.data;
 }
-export async function assertArea(cityId: string, areaIds: string[]) {
+/** keepCityId: السجل القديم يُعدَّل في مدينته ولو أُوقفت بعد إدخاله */
+export async function assertArea(cityId: string, areaIds: string[], keepCityId?: string | null) {
   const ids = [...new Set(areaIds)];
-  if ((await db.area.count({ where: { cityId, id: { in: ids }, active: true, city: { active: true } } })) !== ids.length) throw new UserError("المنطقة لا تتبع المدينة المختارة.");
+  if ((await db.area.count({ where: { cityId, id: { in: ids }, active: true, ...(cityId !== keepCityId && { city: { active: true } }) } })) !== ids.length) throw new UserError("المنطقة لا تتبع المدينة المختارة.");
 }
 
 /** النص العام يصل إلى العميل، فلا يحمل رقم هاتف */

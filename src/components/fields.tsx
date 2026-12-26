@@ -4,6 +4,9 @@ import type { Refs } from "@/server/refs";
 import { FURNISHED, LEASE, options, RENT_PAYMENT } from "@/lib/labels";
 import { Field, Select } from "./ui";
 
+/** في إطلاق المدينة الواحدة تُختار مسبقاً، فلا يبحث عنها المستخدم */
+export const defaultCity = (cities: Refs["cities"]) => (cities.length === 1 ? cities[0].id : "");
+
 /** قائمة المدن مجمّعة حسب مناطق ليبيا */
 export function CityOptions({ cities }: { cities: Refs["cities"] }) {
   const regions = [...new Set(cities.map((c) => c.region))];
@@ -52,7 +55,7 @@ export function CurrencyPick({ currencies, defaultValue, value, onChange }: { cu
   if (list.length === 1)
     return (
       <span className="grid min-h-11 shrink-0 place-content-center rounded-lg bg-warm px-3 text-sm">
-        دينار ليبي
+        د.ل
         <input type="hidden" name="currency" value={current} />
       </span>
     );
@@ -68,13 +71,13 @@ export function CurrencyPick({ currencies, defaultValue, value, onChange }: { cu
 }
 
 export function CityArea({ cities, children }: { cities: Refs["cities"]; children?: ReactNode }) {
-  const [cityId, setCity] = useState("");
+  const [cityId, setCity] = useState(() => defaultCity(cities));
   const areas = cities.find((c) => c.id === cityId)?.areas ?? [];
   return (
     <>
       <Field label="المدينة">
         <select name="cityId" required className="field" value={cityId} onChange={(e) => setCity(e.target.value)}>
-          <option value="">اختر المدينة</option>
+          {cities.length !== 1 && <option value="">اختر المدينة</option>}
           <CityOptions cities={cities} />
         </select>
       </Field>
@@ -114,13 +117,13 @@ export function RentTerms({ furnishable, values }: { furnishable: boolean; value
 
 /** نموذج إضافة مكتب: مناطق العمل تتبع المدينة المختارة */
 export function OfficeAreas({ cities }: { cities: Refs["cities"] }) {
-  const [cityId, setCity] = useState("");
+  const [cityId, setCity] = useState(() => defaultCity(cities));
   const areas = cities.find((c) => c.id === cityId)?.areas ?? [];
   return (
     <>
       <Field label="المدينة">
         <select name="cityId" required className="field" value={cityId} onChange={(e) => setCity(e.target.value)}>
-          <option value="">اختر المدينة</option>
+          {cities.length !== 1 && <option value="">اختر المدينة</option>}
           <CityOptions cities={cities} />
         </select>
       </Field>

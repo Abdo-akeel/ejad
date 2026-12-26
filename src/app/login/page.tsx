@@ -5,6 +5,7 @@ import { staffLogin } from "@/app/actions/public";
 import { ActionForm } from "@/components/form";
 import { Field, Logo } from "@/components/ui";
 import { getStaff } from "@/server/auth";
+import { feature } from "@/server/settings";
 
 export const metadata: Metadata = { title: "الدخول", robots: { index: false } };
 export default async function Login() {
@@ -16,7 +17,7 @@ export default async function Login() {
         <Logo />
       </Link>
       <div className="card w-[min(24rem,calc(100vw-2rem))]">
-        <h1 className="mb-4 text-xl">دخول المكاتب والإدارة</h1>
+        <h1 className="mb-4 text-xl">{(await feature("partnerPortal")) ? "دخول المكاتب والإدارة" : "دخول الإدارة"}</h1>
         <ActionForm action={staffLogin} submit="دخول" pendingText="جارٍ الدخول…" reset={false}>
           <Field label="البريد الإلكتروني">
             <input type="email" name="email" required dir="ltr" autoComplete="username" className="field" />

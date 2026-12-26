@@ -21,7 +21,7 @@ export function Notice({ r }: { r: Result | null }) {
 }
 
 /** نموذج موحد: يبقي ما كتبه المستخدم عند الخطأ، ويمنع الإرسال المزدوج */
-export function ActionForm({ action, children, submit = "حفظ", pendingText = "جارٍ الحفظ…", confirm, className = "grid gap-4", tone = "btn-primary", reset = true, small }: {
+export function ActionForm({ action, children, submit = "حفظ", pendingText = "جارٍ الحفظ…", confirm, className = "grid gap-4", tone = "btn-primary", reset = true, small, whatsapp }: {
   action: (fd: FormData) => Promise<Result>;
   children?: ReactNode;
   submit?: string;
@@ -31,6 +31,8 @@ export function ActionForm({ action, children, submit = "حفظ", pendingText = 
   tone?: string;
   reset?: boolean;
   small?: boolean;
+  /** يفتح رابط wa.me العائد من الخادم مباشرة، بعد أن يُسجَّل الإرسال */
+  whatsapp?: boolean;
 }) {
   const [pending, start] = useTransition();
   const [result, setResult] = useState<Result | null>(null);
@@ -43,14 +45,22 @@ export function ActionForm({ action, children, submit = "حفظ", pendingText = 
     const form = e.currentTarget;
     const fd = new FormData(form);
     setResult(null);
+    // النافذة تُفتح مع الضغطة نفسها، وإلا منعها المتصفح بعد انتظار الخادم
+    const tab = whatsapp ? window.open("", "_blank") : null;
+    if (tab) tab.opener = null;
     start(async () => {
       let r: Result;
       try {
         r = await action(fd);
       } catch (err) {
-        if ((err as { digest?: string })?.digest?.startsWith("NEXT_REDIRECT")) throw err;
+        if ((err as { digest?: string })?.digest?.startsWith("NEXT_REDIRECT")) {
+          tab?.close();
+          throw err;
+        }
         r = { ok: false, error: "تعذر الاتصال بالخادم. تحقق من الإنترنت وحاول مرة أخرى." };
       }
+      if (r?.ok && r.link) tab?.location.replace(r.link);
+      else tab?.close();
       setResult(r);
       setArmed(false);
       if (r?.ok) {

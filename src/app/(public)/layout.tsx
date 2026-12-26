@@ -13,7 +13,8 @@ const LINKS = [
 ] as const;
 
 export default async function PublicLayout({ children }: { children: React.ReactNode }) {
-  const [brand, meta] = await Promise.all([getSetting("brand"), getSetting("meta")]);
+  const [brand, meta, features] = await Promise.all([getSetting("brand"), getSetting("meta"), getSetting("features")]);
+  const login = features.partnerPortal ? "دخول المكاتب والإدارة" : "دخول الإدارة";
   return (
     <div className="flex min-h-dvh flex-col">
       <header className="border-b border-sand">
@@ -34,7 +35,7 @@ export default async function PublicLayout({ children }: { children: React.React
           </nav>
           <MenuDrawer>
             <nav className="grid gap-2" aria-label="القائمة">
-              {[...LINKS, ["/login", "دخول المكاتب والإدارة"] as const].map(([h, l]) => (
+              {[...LINKS, ["/login", login] as const].map(([h, l]) => (
                 <Link key={h} href={h} className="rounded-lg px-3 py-3 text-lg font-medium hover:bg-warm">
                   {l}
                 </Link>
@@ -63,12 +64,12 @@ export default async function PublicLayout({ children }: { children: React.React
               </a>
             )}
             <Link href="/login" className="underline underline-offset-4">
-              دخول المكاتب والإدارة
+              {login}
             </Link>
           </div>
         </div>
       </footer>
-      {meta.pixelId && <Pixel id={meta.pixelId} />}
+      {features.metaPixel && meta.pixelId && <Pixel id={meta.pixelId} />}
     </div>
   );
 }

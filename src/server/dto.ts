@@ -1,7 +1,7 @@
 import "server-only";
 import { db, type Prisma } from "./db";
 import { getSetting } from "./settings";
-import { acceptedTypes } from "@/lib/labels";
+import { acceptedTypes, matchText } from "@/lib/labels";
 
 /**
  * المنفذ الوحيد لقراءة العقارات والطلبات. كل دور له select صريح:
@@ -61,8 +61,9 @@ export function toPublicProperty(p: PublicRow) {
 }
 export type PublicProperty = ReturnType<typeof toPublicProperty>;
 
-export async function publicListings(filter: { purpose?: "sale" | "rent"; cityId?: string; city?: { regionId: string } } = {}) {
-  const rows = await db.property.findMany({ where: { status: "public", ...filter }, select: publicProperty, orderBy: { createdAt: "desc" }, take: 60 });
+/** المدينة الموقوفة لا تُعرض للعموم */
+export async function publicListings(filter: { purpose?: "sale" | "rent"; cityId?: string } = {}) {
+  const rows = await db.property.findMany({ where: { status: "public", city: { active: true }, ...filter }, select: publicProperty, orderBy: { createdAt: "desc" }, take: 60 });
   return rows.map(toPublicProperty);
 }
 
@@ -78,6 +79,7 @@ export async function clientRequest(requestId: string) {
       type: true,
       altTypes: true,
       budgetMax: true,
+      budgetPeriod: true,
       currency: true,
       createdAt: true,
       city: { select: { name: true } },
@@ -85,7 +87,7 @@ export async function clientRequest(requestId: string) {
       buyer: { select: { name: true } },
       items: {
         orderBy: { sentAt: "desc" },
-        select: { id: true, matchScore: true, priceSnapshot: true, currency: true, sentAt: true, response: true, rejectReason: true, property: { select: { ...publicProperty, status: true } } },
+        select: { id: true, matchScore: true, matchDiff: true, priceSnapshot: true, currency: true, sentAt: true, response: true, rejectReason: true, property: { select: { ...publicProperty, status: true } } },
       },
       batches: { orderBy: { sentAt: "desc" }, select: { id: true, sentAt: true, pdfPath: true } },
       viewings: { where: { status: { not: "cancelled" } }, orderBy: { createdAt: "desc" }, select: { id: true, status: true, scheduledAt: true, property: { select: { code: true } } } },
@@ -100,6 +102,7 @@ export async function clientRequest(requestId: string) {
     type: r.type,
     altTypes: r.altTypes,
     budgetMax: r.budgetMax && Number(r.budgetMax),
+    budgetPeriod: r.budgetPeriod,
     currency: r.currency,
     createdAt: r.createdAt,
     city: r.city?.name ?? null,
@@ -109,7 +112,7 @@ export async function clientRequest(requestId: string) {
       .filter((i) => !seen.has(i.property.id) && seen.add(i.property.id))
       .map((i) => ({
         itemId: i.id,
-        score: i.matchScore,
+        match: matchText(i.matchDiff, i.matchScore),
         sentAt: i.sentAt,
         response: i.response,
         rejectReason: i.rejectReason,
@@ -117,7 +120,7 @@ export async function clientRequest(requestId: string) {
         property: { ...toPublicProperty(i.property), price: Number(i.priceSnapshot), currency: i.currency },
       })),
     files: r.batches.filter((b) => b.pdfPath).map((b) => ({ id: b.id, sentAt: b.sentAt })),
-    viewings: r.viewings.map((v) => ({ id: v.id, status: v.status, scheduledAt: v.scheduledAt, code: v.property.code })),
+    viewings: r.viewings.map((v) => ({ id: v.id, status: v.status, scheduledAt: v.status === "confirmed" || v.status === "done" ? v.scheduledAt : null, code: v.property.code })),
   };
 }
 
@@ -126,18 +129,18 @@ export async function partnerProperties(officeId: string) {
   const rows = await db.property.findMany({
     where: { officeId },
     orderBy: { createdAt: "desc" },
-    select: { ...publicProperty, status: true, lastConfirmedAt: true, reviewedAt: true, _count: { select: { items: true } } },
+    select: { ...publicProperty, status: true, lastAvailabilityConfirmedAt: true, reviewedAt: true, _count: { select: { items: true } } },
   });
-  return rows.map((p) => ({ ...toPublicProperty(p), status: p.status, lastConfirmedAt: p.lastConfirmedAt, reviewed: !!p.reviewedAt, sentCount: p._count.items }));
+  return rows.map((p) => ({ ...toPublicProperty(p), status: p.status, lastAvailabilityConfirmedAt: p.lastAvailabilityConfirmedAt, reviewed: !!p.reviewedAt, sentCount: p._count.items }));
 }
 
 /** صفحة عقار المكتب نفسه: المكان الوحيد الذي يرى فيه المكتب ما كتبه في الخانتين السريتين */
 export async function partnerProperty(officeId: string, id: string) {
   const p = await db.property.findFirst({
     where: { id, officeId },
-    select: { ...publicProperty, status: true, lastConfirmedAt: true, reviewedAt: true, exactAddressSecret: true, ownerContactSecret: true, _count: { select: { items: true } } },
+    select: { ...publicProperty, status: true, lastAvailabilityConfirmedAt: true, reviewedAt: true, exactAddressSecret: true, ownerContactSecret: true, _count: { select: { items: true } } },
   });
-  return p && { ...toPublicProperty(p), status: p.status, lastConfirmedAt: p.lastConfirmedAt, reviewed: !!p.reviewedAt, sentCount: p._count.items, address: p.exactAddressSecret, owner: p.ownerContactSecret };
+  return p && { ...toPublicProperty(p), status: p.status, lastAvailabilityConfirmedAt: p.lastAvailabilityConfirmedAt, reviewed: !!p.reviewedAt, sentCount: p._count.items, address: p.exactAddressSecret, owner: p.ownerContactSecret };
 }
 
 /** تقريب الميزانية لأعلى إلى رقمين معنويين، حتى لا يكشف الرقم الدقيق موقف العميل */
@@ -165,6 +168,7 @@ export async function partnerRequests(officeId: string) {
       type: true,
       altTypes: true,
       budgetMax: true,
+      budgetPeriod: true,
       currency: true,
       sizeMin: true,
       sizeMax: true,
@@ -186,6 +190,7 @@ export async function partnerRequests(officeId: string) {
     type: r.type,
     altTypes: r.altTypes,
     budget: r.budgetMax ? roughBudget(Number(r.budgetMax)) : null,
+    budgetPeriod: r.budgetPeriod,
     currency: r.currency,
     sizeMin: r.sizeMin,
     sizeMax: r.sizeMax,
@@ -237,7 +242,7 @@ export const adminRequest = (id: string) =>
       batches: { orderBy: { sentAt: "desc" }, include: { sentBy: { select: { name: true } }, items: { include: { property: { select: { id: true, code: true, type: true, area: { select: { name: true } } } } } } } },
       viewings: { orderBy: { createdAt: "desc" }, include: { property: { select: { id: true, code: true } } } },
       suggestions: { include: { office: { select: { name: true } }, property: { select: { id: true, code: true } } } },
-      invoices: { orderBy: { issuedAt: "desc" } },
+      invoices: { orderBy: { issuedAt: "desc" }, include: { appliedFees: { select: { amount: true } } } },
       messages: { orderBy: { createdAt: "desc" }, take: 20 },
     },
   });
@@ -258,7 +263,7 @@ export async function matchesFor(requestId: string) {
         areaId: true,
         status: true,
         reviewedAt: true,
-        lastConfirmedAt: true,
+        lastAvailabilityConfirmedAt: true,
         amenities: { select: { amenityKey: true, amenity: { select: { name: true } } } },
         office: { select: { name: true } },
         items: { where: { requestId }, orderBy: { sentAt: "desc" }, take: 1, select: { sentAt: true } },
@@ -277,7 +282,7 @@ export async function matchesFor(requestId: string) {
   const suggested = new Set(r.suggestions.map((s) => s.propertyId));
   return props
     .map((p) => ({
-      property: { ...toPublicProperty(p), office: p.office?.name ?? null, reviewed: !!p.reviewedAt, lastConfirmedAt: p.lastConfirmedAt, status: p.status },
+      property: { ...toPublicProperty(p), office: p.office?.name ?? null, reviewed: !!p.reviewedAt, lastAvailabilityConfirmedAt: p.lastAvailabilityConfirmedAt, status: p.status },
       result: match(req, { ...p, price: Number(p.price), amenities: p.amenities.map((a) => a.amenityKey) }, rates, weights, names),
       sentCount: p._count.items,
       sentToClientAt: p.items[0]?.sentAt ?? null,

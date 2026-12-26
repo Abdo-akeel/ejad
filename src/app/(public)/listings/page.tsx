@@ -21,10 +21,12 @@ export default async function Listings({ searchParams }: { searchParams: Promise
           <option value="sale">للبيع</option>
           <option value="rent">للإيجار</option>
         </select>
-        <select name="city" defaultValue={cityId ?? ""} aria-label="المدينة" className="field w-auto!">
-          <option value="">كل المدن</option>
-          <CityOptions cities={cities} />
-        </select>
+        {cities.length > 1 && (
+          <select name="city" defaultValue={cityId ?? ""} aria-label="المدينة" className="field w-auto!">
+            <option value="">كل المدن</option>
+            <CityOptions cities={cities} />
+          </select>
+        )}
         <button className="btn btn-ghost">عرض</button>
       </form>
       {!rows.length ? (

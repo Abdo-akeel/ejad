@@ -3,7 +3,8 @@ import { cache } from "react";
 import { cookies, headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { db, UserError } from "./db";
-import { hashPassword, newToken, sha256, verifyPassword } from "./crypto";
+import { hashPassword, isTrackingToken, newToken, sha256, verifyPassword } from "./crypto";
+import { feature } from "./settings";
 import { toLatinDigits } from "@/lib/format";
 import type { Role } from "@/generated/prisma/enums";
 
@@ -28,7 +29,8 @@ export async function resolveSession(token: string | undefined): Promise<AdminSe
   const u = s.user;
   if (!u?.active || u.role !== s.role) return null;
   if (u.role === "admin") return { role: "admin", userId: u.id, name: u.name };
-  if (u.role === "partner" && u.officeId && u.office?.active) return { role: "partner", userId: u.id, name: u.name, officeId: u.officeId };
+  // بوابة المكاتب معطلة: الجلسة نفسها لا تُقبل، فتُغلق كل صفحة وصورة وإجراء معها
+  if (u.role === "partner" && u.officeId && u.office?.active && (await feature("partnerPortal"))) return { role: "partner", userId: u.id, name: u.name, officeId: u.officeId };
   return null;
 }
 
@@ -94,6 +96,7 @@ export async function login(email: string, password: string) {
     }
     throw new UserError("البريد أو كلمة المرور غير صحيحة.");
   }
+  if (u.role === "partner" && !(await feature("partnerPortal"))) throw new UserError("بوابة المكاتب غير متاحة حالياً. تواصل مع إيجاد لإضافة عقاراتك.");
   await db.user.update({ where: { id: u.id }, data: { failedAttempts: 0, lockedUntil: null } });
   await open("staff", { role: u.role, userId: u.id });
   return u.role;
@@ -106,6 +109,13 @@ export async function openTracking(code: string, last4: string) {
   await rateLimit(`track-code:${c.slice(0, 20)}`, 10, 15);
   const r = await db.buyerRequest.findUnique({ where: { trackingCode: c }, select: { id: true, buyer: { select: { phone: true } } } });
   if (!r || r.buyer.phone.slice(-4) !== toLatinDigits(last4).trim()) throw new UserError("رمز التتبع أو أرقام الهاتف غير صحيحة.");
+  await open("client", { role: "client", requestId: r.id });
+}
+/** الرابط الخاص الذي يصل العميل. الحد يُحسب قبل البحث، فلا يصلح لتجربة الرموز */
+export async function openTrackingToken(token: string) {
+  await rateLimit(`track-token:${await clientIp()}`, 30, 15);
+  const r = isTrackingToken(token) ? await db.buyerRequest.findUnique({ where: { trackingToken: token }, select: { id: true } }) : null;
+  if (!r) throw new UserError("رابط المتابعة غير صحيح.");
   await open("client", { role: "client", requestId: r.id });
 }
 export const openClientSession = (requestId: string) => open("client", { role: "client", requestId });

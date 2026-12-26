@@ -1,6 +1,7 @@
 import { beforeAll, expect, test } from "vitest";
 import { db } from "@/server/db";
 import { resolveSession } from "@/server/auth";
+import { setSetting } from "@/server/settings";
 import { sha256 } from "@/server/crypto";
 import { dispatch, respond } from "@/server/dispatch";
 import { clientRequest, partnerProperties, partnerRequests, partnerViewings, publicListings } from "@/server/dto";
@@ -49,6 +50,10 @@ test("العميل يرد على عروضه فقط", async () => {
   const item = await db.dispatchItem.findFirstOrThrow();
   const stranger = await addRequest(w, { phone: "0925550002" });
   await expect(respond(stranger.id, item.id, "interested")).rejects.toThrow("العرض غير موجود");
+  await expect(respond(item.requestId, item.id, "rejected")).rejects.toThrow("اختر السبب");
+  await expect(respond(item.requestId, item.id, "rejected", "لا أعرف")).rejects.toThrow("اختر السبب");
+  await respond(item.requestId, item.id, "rejected", "أخرى: الواجهة");
+  await respond(item.requestId, item.id, "rejected", "السعر");
   await respond(item.requestId, item.id, "viewing_requested");
   expect(await db.viewing.count({ where: { requestId: item.requestId } })).toBe(1);
 });
@@ -75,6 +80,9 @@ test("الجلسات: الدور من قاعدة البيانات، والمنت
   await mk("ok", {});
   await mk("old", { expiresAt: new Date(0) });
   await mk("forged", { role: "admin" });
+  // البوابة معطلة في الإطلاق الأول، فجلسة المكتب الصحيحة نفسها مرفوضة
+  expect(await resolveSession("ok")).toBeNull();
+  await setSetting("features", { partnerPortal: true });
   expect(await resolveSession("ok")).toMatchObject({ role: "partner", officeId: w.o1.id });
   expect(await resolveSession("old")).toBeNull();
   expect(await resolveSession("forged")).toBeNull();

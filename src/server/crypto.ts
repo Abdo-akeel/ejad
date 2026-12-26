@@ -25,6 +25,10 @@ export function newTrackingCode() {
   return `EJ-${part()}-${part()}`;
 }
 
+/** رمز رابط المتابعة الخاص: 192 بت، لا يُخمَّن */
+export const newTrackingToken = () => randomBytes(24).toString("base64url");
+export const isTrackingToken = (t: string) => /^[\w-]{32,64}$/.test(t);
+
 function key() {
   const k = process.env.APP_ENCRYPTION_KEY ?? "";
   if (!/^[0-9a-f]{64}$/i.test(k)) throw new Error("APP_ENCRYPTION_KEY يجب أن يكون 64 خانة hex");

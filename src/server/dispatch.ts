@@ -3,6 +3,7 @@ import { db, UserError } from "./db";
 import { audit, notify } from "./audit";
 import { matchesFor } from "./dto";
 import { generateBatchPdf } from "./pdf";
+import { validReject } from "@/lib/labels";
 import { fmtDate } from "@/lib/format";
 
 /**
@@ -40,6 +41,7 @@ export async function dispatch(userId: string, i: { requestId: string; propertyI
             requestId: r.id,
             propertyId: p.id,
             matchScore: matches.find((m) => m.property.id === p.id)!.result.score,
+            matchDiff: matches.find((m) => m.property.id === p.id)!.result.diff,
             priceSnapshot: p.price,
             currency: p.currency,
             fxRateSnapshot: p.fxRateSnapshot,
@@ -70,17 +72,17 @@ export async function respond(requestId: string, itemId: string, response: "inte
   const item = await db.dispatchItem.findFirst({ where: { id: itemId, requestId }, include: { property: true, request: true } });
   if (!item) throw new UserError("العرض غير موجود.");
   if (item.request.status === "won" || item.request.status === "lost") throw new UserError("الطلب مغلق.");
-  if (response === "rejected" && !reason?.trim()) throw new UserError("اختر السبب حتى نحسن العروض القادمة.");
+  if (response === "rejected" && !validReject(reason)) throw new UserError("اختر السبب حتى نحسن العروض القادمة.");
   if (response !== "rejected" && !["internal_matching", "public"].includes(item.property.status)) throw new UserError("هذا العقار لم يعد متاحاً.");
   let viewingId: string | null = null;
   await db.$transaction(async (tx) => {
     await tx.dispatchItem.update({ where: { id: item.id }, data: { response, rejectReason: response === "rejected" ? reason!.trim().slice(0, 300) : null, respondedAt: new Date() } });
-    const open = await tx.viewing.findFirst({ where: { requestId, propertyId: item.propertyId, status: { in: ["requested", "confirmed"] } } });
+    const open = await tx.viewing.findFirst({ where: { requestId, propertyId: item.propertyId, status: { in: ["requested", "awaiting_owner_approval", "confirmed"] } } });
     if (response === "viewing_requested" && !open) {
       viewingId = (await tx.viewing.create({ data: { requestId, propertyId: item.propertyId } })).id;
       if (item.request.status === "offers_sent") await tx.buyerRequest.update({ where: { id: requestId }, data: { status: "viewing" } });
     }
-    if (response === "rejected" && open?.status === "requested") await tx.viewing.update({ where: { id: open.id }, data: { status: "cancelled" } });
+    if (response === "rejected" && open && open.status !== "confirmed") await tx.viewing.update({ where: { id: open.id }, data: { status: "cancelled" } });
     const label = { interested: "مهتم بالعقار", viewing_requested: "طلب معاينة", rejected: "لا يناسبه العقار" }[response];
     await notify({ type: "response", title: `${label} ${item.property.code}`, body: `رد العميل على الطلب ${item.request.trackingCode}.`, href: `/admin/requests/${requestId}`, urgent: response === "viewing_requested" }, tx);
   });

@@ -7,8 +7,8 @@ import { Gallery, Price, propertyTitle, PropertySpecs } from "@/components/prope
 import { Badge, Card, Empty, Field, Num, PageHead } from "@/components/ui";
 import { getRole } from "@/server/auth";
 import { clientRequest } from "@/server/dto";
-import { fmtDate, fmtDateTime, money } from "@/lib/format";
-import { PURPOSE, RESPONSE, VIEWING, wantedLabel } from "@/lib/labels";
+import { fmtDate, fmtDateTime } from "@/lib/format";
+import { budgetText, PURPOSE, RESPONSE, VIEWING, wantedLabel } from "@/lib/labels";
 
 export const metadata: Metadata = { title: "متابعة طلبي", robots: { index: false } };
 
@@ -22,12 +22,17 @@ const STATE = {
   lost: "هذا الطلب مغلق. تواصل معنا إن أردت استئناف البحث.",
 } as const;
 
-export default async function Track() {
+export default async function Track({ searchParams }: { searchParams: Promise<{ link?: string }> }) {
   const s = await getRole("client");
   if (!s)
     return (
       <div className="shell max-w-md! py-10">
         <PageHead title="متابعة طلبي" sub="أدخل الرمز الذي وصلك عند إرسال الطلب." />
+        {(await searchParams).link && (
+          <p role="alert" className="mb-4 rounded-lg bg-alert-soft px-3 py-2 text-sm text-alert">
+            تعذر فتح الرابط. تأكد أنك نسخته كاملاً، أو أدخل رمزك هنا، أو حاول بعد ربع ساعة.
+          </p>
+        )}
         <ActionForm action={track} submit="فتح طلبي" pendingText="جارٍ التحقق…" className="card grid gap-4" reset={false}>
           <Field label="رمز المتابعة">
             <input name="code" required dir="ltr" autoCapitalize="characters" autoComplete="off" placeholder="EJ-XXXX-XXXX" className="field" />
@@ -50,7 +55,7 @@ export default async function Track() {
             طلب {PURPOSE[r.purpose]} {wantedLabel(r)}
             {r.city && `، ${r.city}`}
             {r.area && `، ${r.area}`}
-            {r.budgetMax && `. حتى ${money(r.budgetMax, r.currency)}`}
+            {r.budgetMax && `. حتى ${budgetText(r)}`}
           </>
         }
       >
@@ -112,13 +117,8 @@ export default async function Track() {
                     {o.property.city}، {o.property.area}
                   </p>
                 </div>
-                <p className="shrink-0 rounded-lg border border-olive px-3 py-1 text-center text-olive">
-                  <b className="block text-xl leading-tight">
-                    <Num>{o.score}%</Num>
-                  </b>
-                  <span className="text-xs">مطابقة</span>
-                </p>
               </div>
+              <p className="rounded-lg bg-olive-soft px-3 py-2 font-semibold text-olive-deep">{o.match}</p>
               <Price p={o.property} />
               <div>
                 <PropertySpecs p={o.property} />

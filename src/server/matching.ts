@@ -1,5 +1,5 @@
-import type { LegalStatus, NeedLevel, PropertyType, Purpose, RentPayment } from "@/generated/prisma/enums";
-import { acceptedTypes, RENT_PAYMENT, TYPE, wantedTypes } from "@/lib/labels";
+import type { BudgetPeriod, LegalStatus, NeedLevel, PropertyType, Purpose, RentPayment } from "@/generated/prisma/enums";
+import { acceptedTypes, monthlyBudget, RENT_PAYMENT, TYPE, wantedTypes } from "@/lib/labels";
 
 /** عقار من نوع قريب يخسر هذه الحصة من نسبته، فيبقى بعد النوع المطلوب حين يتساويان */
 const SIMILAR_FACTOR = 0.85;
@@ -13,6 +13,7 @@ export type MatchRequest = {
   areaId: string | null;
   altAreaIds: string[];
   budgetMax: number | null;
+  budgetPeriod?: BudgetPeriod | null;
   currency: string;
   sizeMin: number | null;
   sizeMax: number | null;
@@ -41,7 +42,7 @@ export type MatchProperty = {
   amenities: string[];
 };
 export type Weights = { price: number; area: number; size: number; amenities: number; floor: number; budgetOver: number; sizeTolerance: number };
-export type MatchResult = { eligible: boolean; score: number; blockers: string[]; notes: { ok: boolean; text: string }[] };
+export type MatchResult = { eligible: boolean; score: number; blockers: string[]; notes: { ok: boolean; text: string }[]; diff: string[] };
 
 /**
  * نسبة المطابقة. الشرط الإلزامي يستبعد العقار، والمفضّل يؤثر في النسبة فقط.
@@ -64,7 +65,7 @@ export function match(r: MatchRequest, p: MatchProperty, rates: Record<string, n
     const pr = rates[p.currency];
     if (!rr || !pr) blockers.push("سعر الصرف غير محدد");
     else {
-      const over = ((p.price * pr) / (r.budgetMax * rr) - 1) * 100;
+      const over = ((p.price * pr) / (monthlyBudget(r.budgetMax, r.budgetPeriod) * rr) - 1) * 100;
       if (over > w.budgetOver + 1e-9) blockers.push(`السعر أعلى من الميزانية بنسبة ${Math.ceil(over)}%`);
       else if (over > 1e-9) {
         price = w.price * (1 - over / w.budgetOver);
@@ -133,7 +134,9 @@ export function match(r: MatchRequest, p: MatchProperty, rates: Record<string, n
     note(ok, ok ? "الطابق مناسب" : "الطابق مختلف أو غير مسجل");
   }
 
+  // الفروق كما تُكتب للعميل: بلا «(مفضّل)» ولا الاسم الثاني بين قوسين
+  const diff = notes.filter((n) => !n.ok).map((n) => n.text.replace(/\s*\([^)]*\)/g, ""));
   const total = w.price + w.area + w.size + w.amenities + w.floor;
   const eligible = blockers.length === 0;
-  return { eligible, score: eligible ? Math.round(((price + area + size + amenities + floor) / total) * 100 * (similar ? SIMILAR_FACTOR : 1)) : 0, blockers, notes };
+  return { eligible, score: eligible ? Math.round(((price + area + size + amenities + floor) / total) * 100 * (similar ? SIMILAR_FACTOR : 1)) : 0, blockers, notes, diff };
 }

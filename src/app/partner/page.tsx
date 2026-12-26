@@ -37,7 +37,7 @@ export default async function PartnerHome() {
                   {!p.reviewed && <Badge>بانتظار مراجعة إيجاد</Badge>}
                 </div>
                 <p className="text-sm text-muted">
-                  عُرض <Num>{p.sentCount}</Num> مرة. آخر تأكيد توفر {ago(p.lastConfirmedAt)}.{" "}
+                  عُرض <Num>{p.sentCount}</Num> مرة. آخر تأكيد توفر {ago(p.lastAvailabilityConfirmedAt)}.{" "}
                   <Link href={`/partner/properties/${p.id}`} className="link">
                     التفاصيل
                   </Link>

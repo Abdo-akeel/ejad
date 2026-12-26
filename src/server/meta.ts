@@ -1,8 +1,8 @@
 import "server-only";
 import { randomUUID } from "node:crypto";
 import { Prisma, db } from "./db";
-import { newTrackingCode, sha256 } from "./crypto";
-import { getMetaSecrets, rateOf } from "./settings";
+import { newTrackingCode, newTrackingToken, sha256 } from "./crypto";
+import { feature, getMetaSecrets, rateOf } from "./settings";
 import { graph } from "./whatsapp";
 import { upsertBuyer } from "./requests";
 import { notify } from "./audit";
@@ -15,6 +15,7 @@ type Ctx = { ip?: string; userAgent?: string; fbp?: string; fbc?: string; url?: 
 
 /** يرسل الحدث من الخادم بالمعرّف نفسه الذي يستخدمه Pixel، فتحسبه Meta مرة واحدة */
 export async function sendCapi(name: MetaEventName, eventId: string, c: Ctx) {
+  if (!(await feature("metaPixel"))) return { status: "skipped" as const };
   const m = await getMetaSecrets();
   if (!m.pixelId || !m.capiToken) return { status: "skipped" as const };
   try {
@@ -84,7 +85,7 @@ export async function importLead(leadId: string, fields: LeadFields) {
       const buyer = await upsertBuyer(tx, pick(fields, "full_name", "name", "اسم") || "عميل من Meta", phone);
       const r = await tx.buyerRequest.create({
         data: {
-          buyerId: buyer.id, trackingCode: newTrackingCode(), source: "meta_lead_ads", metaLeadId: leadId, purpose, category, type,
+          buyerId: buyer.id, trackingCode: newTrackingCode(), trackingToken: newTrackingToken(), source: "meta_lead_ads", metaLeadId: leadId, purpose, category, type,
           cityId: city?.id, areaId: area?.id, budgetMax: Number.isFinite(budget) && budget > 0 && budget < 1e12 ? budget : null, fxRateSnapshot: await rateOf("LYD", tx), notes: extra.join("\n") || null,
         },
       });

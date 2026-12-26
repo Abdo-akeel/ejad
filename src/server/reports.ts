@@ -30,7 +30,7 @@ export async function reports(from: Date, to: Date) {
   const byRegion = [...new Set(cityRows.map((c) => c.region))].map((name) => {
     const own = cityRows.filter((c) => c.region === name);
     return { name, طلبات: own.reduce((n, c) => n + c.طلبات, 0), عروض: own.reduce((n, c) => n + c.عروض, 0) };
-  });
+  }).filter((r) => r.طلبات || r.عروض);
   const byCity = cityRows
     .filter((c) => c.طلبات || c.عروض)
     .sort((a, b) => b.طلبات - a.طلبات || b.عروض - a.عروض)

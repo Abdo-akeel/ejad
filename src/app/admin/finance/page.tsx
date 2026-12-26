@@ -21,7 +21,7 @@ export default async function Accounts() {
   const credit = rows.reduce((s, r) => s.add(r.credit), new D(0));
   return (
     <>
-      <PageHead title="شجرة الحسابات" sub="الأرصدة بالدينار الليبي، محسوبة من القيود المرحّلة.">
+      <PageHead title="شجرة الحسابات" sub="الأرصدة بعملة الأساس (د.ل)، محسوبة من القيود المرحّلة.">
         <Drawer trigger="حساب جديد" title="حساب جديد" className="btn btn-primary">
           <ActionForm action={addAccount} submit="إضافة الحساب">
             <Field label="المجموعة">

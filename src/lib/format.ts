@@ -2,10 +2,12 @@ const DIGITS = "٠١٢٣٤٥٦٧٨٩";
 /** لوحة المفاتيح العربية تكتب فاصل الآلاف ٬ والفاصلة العشرية ٫ */
 export const toLatinDigits = (s: string) => s.replace(/[٠-٩]/g, (d) => String(DIGITS.indexOf(d))).replaceAll("٬", "").replaceAll("٫", ".");
 
+/** الوحدة كما تظهر في كل الجداول والتقارير: د.ل للدينار */
+export const currencyUnit = (currency: string) => ({ LYD: "د.ل", USD: "$", EUR: "€" })[currency] ?? currency;
 export function money(v: number | string, currency = "LYD") {
   const n = Number(v);
   const s = new Intl.NumberFormat("en-US", { maximumFractionDigits: 3 }).format(n);
-  const unit = { LYD: "د.ل", USD: "$", EUR: "€" }[currency] ?? currency;
+  const unit = currencyUnit(currency);
   // العزل يبقي إشارة السالب يسار الرقم داخل نص عربي
   return `${n < 0 ? `\u2066${s}\u2069` : s} ${unit}`;
 }
