@@ -54,7 +54,9 @@ export const newEventId = () => randomUUID();
 
 export type LeadFields = { name: string; values: string[] }[];
 const pick = (f: LeadFields, ...names: string[]) => f.find((x) => names.some((n) => x.name.toLowerCase().replace(/\s+/g, "_").includes(n)))?.values?.[0]?.trim();
-const byLabel = <K extends string>(labels: Record<K, string>, v?: string) => (v ? ((Object.keys(labels) as K[]).find((k) => k === v.toLowerCase() || v.includes(labels[k])) ?? null) : null);
+/** الاسم الأطول أولاً، وإلا قُرئت «شقة مكتبية» على أنها «شقة» */
+const byLabel = <K extends string>(labels: Record<K, string>, v?: string) =>
+  v ? ((Object.keys(labels) as K[]).sort((a, b) => labels[b].length - labels[a].length).find((k) => k === v.toLowerCase() || v.includes(labels[k])) ?? null) : null;
 
 /** يحوّل نموذج Lead Ads إلى طلب. الناقص يبقى فارغاً ويكمله المدير بعد الاتصال */
 export async function importLead(leadId: string, fields: LeadFields) {
@@ -71,12 +73,12 @@ export async function importLead(leadId: string, fields: LeadFields) {
   const area = city && areaName ? await db.area.findFirst({ where: { cityId: city.id, name: areaName } }) : null;
   const budget = Number(toLatinDigits(pick(fields, "budget", "ميزانية") ?? "").replace(/[^\d.]/g, ""));
   const purpose: Purpose = byLabel<Purpose>(PURPOSE, pick(fields, "purpose", "غرض")) ?? "sale";
-  const type = byLabel<PropertyType>(TYPE, pick(fields, "type", "نوع"));
+  const type = byLabel<PropertyType>(TYPE, pick(fields, "type", "نوع")?.replace("حوش", TYPE.house)); // نماذج الإعلانات القديمة تكتب «حوش»
   const known = /name|اسم|phone|هاتف|city|مدينة|area|منطقة|budget|ميزانية|purpose|غرض|type|نوع/i;
   const extra = fields.filter((f) => !known.test(f.name)).map((f) => `${f.name}: ${f.values.join("، ")}`);
   if (cityName && !city) extra.push(`المدينة: ${cityName}`);
   if (areaName && !area) extra.push(`المنطقة: ${areaName}`);
-  const category = type && ["shop", "office", "warehouse", "building"].includes(type) ? "commercial" : type && ["land", "farm"].includes(type) ? "investment" : "residential";
+  const category = type && ["shop", "office", "office_apartment", "warehouse", "building"].includes(type) ? "commercial" : type && ["land", "farm"].includes(type) ? "investment" : "residential";
   try {
     const r = await db.$transaction(async (tx) => {
       const buyer = await upsertBuyer(tx, pick(fields, "full_name", "name", "اسم") || "عميل من Meta", phone);

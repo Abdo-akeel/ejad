@@ -34,7 +34,7 @@ export type RequestDraft = {
 };
 const EMPTY: RequestDraft = { purpose: "sale", category: "residential", type: "", cityId: "", areaId: "", altAreaIds: [], budgetMax: "", currency: "LYD", sizeMin: "", sizeMax: "", floorMin: "", floorMax: "", legalStatus: "", legalLevel: "preferred", amenities: {}, notes: "", name: "", phone: "" };
 const STEPS = ["ماذا تبحث؟ وأين؟", "الميزانية والمواصفات", "بيانات التواصل"];
-const HAS_FLOOR = ["apartment", "office", "floor"];
+const HAS_FLOOR = ["apartment", "office", "office_apartment", "floor"];
 
 export function RequestForm({ refs, mode, id, initial }: { refs: Refs; mode: "public" | "admin"; id?: string; initial?: RequestDraft }) {
   const [v, setV] = useState<RequestDraft>(initial ?? EMPTY);

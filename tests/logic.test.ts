@@ -66,6 +66,25 @@ test("Lead Ads: طلب واحد لكل lead مع ترك الناقص للمدي�
   expect(Number(r.budgetMax)).toBe(250000);
   expect((await importLead("L2", [{ name: "phone_number", values: ["123"] }])).status).toBe("invalid_phone");
 });
+test("Lead Ads: «شقة مكتبية» لا تُقرأ شقة، و«منزل» و«حوش» نوع واحد", async () => {
+  const lead = async (id: string, phone: string, type: string) => {
+    expect((await importLead(id, [{ name: "phone_number", values: [phone] }, { name: "نوع_العقار", values: [type] }])).status).toBe("created");
+    return db.buyerRequest.findUniqueOrThrow({ where: { metaLeadId: id } });
+  };
+  expect(await lead("T1", "0917770001", "شقة مكتبية")).toMatchObject({ type: "office_apartment", category: "commercial" });
+  expect(await lead("T2", "0917770002", "شقة")).toMatchObject({ type: "apartment", category: "residential" });
+  expect(await lead("T3", "0917770003", "مكتب")).toMatchObject({ type: "office", category: "commercial" });
+  expect(await lead("T4", "0917770004", "منزل")).toMatchObject({ type: "house" });
+  expect(await lead("T5", "0917770005", "حوش")).toMatchObject({ type: "house" });
+});
+test("شقة مكتبية: طلب يطابق عقاراً من نوعه في البيع والإيجار", async () => {
+  for (const [i, purpose] of (["sale", "rent"] as const).entries()) {
+    const r = await addRequest(w, { phone: `091888000${i}`, purpose, category: "commercial", type: "office_apartment" });
+    expect(await db.buyerRequest.findUniqueOrThrow({ where: { id: r.id } })).toMatchObject({ purpose, type: "office_apartment" });
+    expect(go({ purpose, type: "office_apartment" }, { purpose, type: "office_apartment" }).eligible).toBe(true);
+    expect(go({ purpose, type: "office_apartment" }, { purpose, type: "apartment" }).eligible).toBe(false);
+  }
+});
 test("SLA: تنبيه واحد لكل تأخير", async () => {
   const r = await addRequest(w, { phone: "0927770001" });
   await db.buyerRequest.update({ where: { id: r.id }, data: { searchingAt: new Date(Date.now() - 72 * 3600e3) } });

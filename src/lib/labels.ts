@@ -3,11 +3,12 @@ export const PURPOSE_OFFER = { sale: "للبيع", rent: "للإيجار" } as c
 export const CATEGORY = { residential: "سكني", commercial: "تجاري", investment: "استثماري" } as const;
 export const TYPE = {
   apartment: "شقة",
-  house: "حوش",
+  house: "منزل",
   villa: "فيلا",
   floor: "دور كامل",
   shop: "محل تجاري",
   office: "مكتب",
+  office_apartment: "شقة مكتبية",
   warehouse: "مخزن",
   building: "عمارة",
   land: "أرض",
@@ -15,7 +16,7 @@ export const TYPE = {
 } as const;
 export const TYPES_BY_CATEGORY = {
   residential: ["apartment", "house", "villa", "floor"],
-  commercial: ["shop", "office", "warehouse", "building"],
+  commercial: ["shop", "office", "office_apartment", "warehouse", "building"],
   investment: ["land", "building", "farm", "shop"],
 } as const;
 export const LEGAL = {
