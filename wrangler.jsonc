@@ -1,0 +1,15 @@
+{
+  // النشر على Cloudflare Containers. الخطوات في README. الأسرار تُضبط من لوحة Cloudflare ولا تُكتب هنا
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "ejad",
+  "main": "cloudflare/worker.mjs",
+  "compatibility_date": "2026-12-17",
+  "workers_dev": true,
+  "preview_urls": false,
+  "observability": { "enabled": true },
+  "vars": { "APP_URL": "https://ejad.abdalrahman199596.workers.dev" },
+  "containers": [{ "class_name": "EjadContainer", "image": "./Dockerfile", "instance_type": "basic", "max_instances": 1 }],
+  "durable_objects": { "bindings": [{ "name": "EJAD", "class_name": "EjadContainer" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["EjadContainer"] }],
+  "triggers": { "crons": ["*/15 * * * *"] }
+}

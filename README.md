@@ -26,6 +26,20 @@
 
 للتجربة فقط: الموقع ينام بعد 15 دقيقة خمول ويستيقظ ببطء، وقاعدة البيانات المجانية تنتهي بعد 30 يوماً. لا تدخل بيانات عملاء حقيقيين. الإعداد في `render.yaml` و`Dockerfile` و`scripts/hosted.mjs`.
 
+## النشر الفعلي على Cloudflare
+الموقع يعمل في حاوية واحدة (`Dockerfile`) خلف `cloudflare/worker.mjs`، والقاعدة PostgreSQL خارجها. الإعداد في `wrangler.jsonc`. يحتاج خطة Workers Paid.
+
+1. فعّل [Workers Paid](https://dash.cloudflare.com/?to=/:account/workers/plans).
+2. أنشئ قاعدة [PlanetScale Postgres من لوحة Cloudflare](https://dash.cloudflare.com/?to=/:account/workers/hyperdrive?modal=1&type=planetscale&step=1) في منطقة أوروبية. رابط الاتصال المباشر (المنفذ 5432) هو `DATABASE_URL`، ويحتاج مستخدماً يملك إنشاء الجداول.
+3. من [Workers & Pages](https://dash.cloudflare.com/?to=/:account/workers-and-pages) اختر Create application ثم GitHub ثم هذا المستودع. الاسم `ejad` كما في `wrangler.jsonc`، وأمر النشر `npx wrangler deploy`. بعدها كل دمج في `main` يُنشر وحده.
+4. من Settings ثم Variables and Secrets أضف أسراراً (Secret): ‏`DATABASE_URL` و`APP_ENCRYPTION_KEY` (‏`openssl rand -hex 32`) و`CRON_SECRET` و`SEED_ABDULRAHMAN_PASSWORD` و`SEED_HAITHAM_PASSWORD`. قبل ضبطها يعرض الموقع «قيد التجهيز».
+
+- الجداول والحسابات تُنشأ وحدها عند أول تشغيل، بلا بيانات تجريبية. كلمتا المرور تُقرآن عند التأسيس فقط.
+- عند ربط نطاق خاص غيّر `APP_URL` في `wrangler.jsonc`.
+- الصور وملفات PDF داخل القاعدة لأن قرص الحاوية مؤقت، فالنسخة الاحتياطية هي القاعدة مع `APP_ENCRYPTION_KEY`.
+- فحص المتأخرات كل 15 دقيقة يبقي الحاوية مستيقظة. حذفه من `triggers` يخفض التكلفة ويجعل أول زيارة بعد الخمول أبطأ.
+- `wrangler` يعرض تحذيراً عن جدولة الحاويات القديمة. لا يمنع النشر، والانتقال لاحقاً سهل لأن الحاوية لا تحفظ شيئاً.
+
 ## التشغيل للتطوير
 يحتاج Node 22 وPostgreSQL 16 وChrome أو Chromium.
 
