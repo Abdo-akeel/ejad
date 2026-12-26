@@ -25,7 +25,8 @@ test("القيد غير المتوازن مرفوض في الكود وفي قا�
   await expect(manualEntry(w.admin.id, { date: today, description: "x", lines })).rejects.toThrow("غير متوازن");
   const acc = (await db.account.findUniqueOrThrow({ where: { code: "5200" } })).id;
   const line = (d: number, c: number) => ({ accountId: d ? acc : cash, currency: "LYD", fxRateSnapshot: 1, debit: d, credit: c, debitBase: d, creditBase: c });
-  const raw = (rows: ReturnType<typeof line>[]) => db.journalEntry.create({ data: { date: new Date(today), description: "x", source: "manual", createdById: w.admin.id, lines: { create: rows } } });
+  let next = 9001;
+  const raw = (rows: ReturnType<typeof line>[]) => db.journalEntry.create({ data: { number: next++, date: new Date(today), description: "x", source: "manual", createdById: w.admin.id, lines: { create: rows } } });
   await expect(raw([line(100, 0), line(0, 90)])).rejects.toThrow(/UNBALANCED_ENTRY/);
   await expect(raw([])).rejects.toThrow(/UNBALANCED_ENTRY/);
   const ok = await raw([line(100, 0), line(0, 100)]);

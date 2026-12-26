@@ -5,6 +5,8 @@ export const audit = (userId: string | null, action: string, entity: string, ent
   tx.auditLog.create({ data: { userId, action, entity, entityId, data } });
 
 export async function notify(n: { type: string; title: string; body: string; href: string; urgent?: boolean; dedupeKey?: string }, tx: Tx = db) {
-  // skipDuplicates: التنبيه نفسه لا يتكرر مع كل فحص
-  return (await tx.notification.createMany({ data: [n], skipDuplicates: true })).count;
+  // التنبيه نفسه لا يتكرر مع كل فحص
+  if (n.dedupeKey && (await tx.notification.findUnique({ where: { dedupeKey: n.dedupeKey }, select: { id: true } }))) return 0;
+  await tx.notification.create({ data: n });
+  return 1;
 }

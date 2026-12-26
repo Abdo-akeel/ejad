@@ -27,8 +27,10 @@ export const TYPES_BY_CATEGORY = {
 } as const;
 /** أنواع يغني أحدها عن الآخر: تظهر للعميل بنسبة أقل بدل استبعادها */
 export const SIMILAR_TYPES: Partial<Record<TypeKey, readonly TypeKey[]>> = { office: ["office_apartment"], office_apartment: ["office"] };
-type Wanted = { type: TypeKey | null; altTypes: readonly TypeKey[] };
-export const wantedTypes = (r: Wanted): TypeKey[] => (r.type ? [...new Set([r.type, ...r.altTypes])] : []);
+/** الأنواع الإضافية محفوظة JSON في القاعدة، فتُقرأ من هنا دائماً */
+export const typeKeys = (v: unknown): TypeKey[] => (Array.isArray(v) ? v.filter((t): t is TypeKey => typeof t === "string" && Object.hasOwn(TYPE, t)) : []);
+type Wanted = { type: TypeKey | null; altTypes: unknown };
+export const wantedTypes = (r: Wanted): TypeKey[] => (r.type ? [...new Set([r.type, ...typeKeys(r.altTypes)])] : []);
 /** كل ما يصلح للطلب: الأنواع المطلوبة وما يقاربها. الفارغ يعني أي نوع */
 export const acceptedTypes = (r: Wanted): TypeKey[] => [...new Set(wantedTypes(r).flatMap((t) => [t, ...(SIMILAR_TYPES[t] ?? [])]))];
 export const wantedLabel = (r: Wanted & { category: keyof typeof CATEGORY }) => wantedTypes(r).map((t) => TYPE[t]).join(" أو ") || CATEGORY[r.category];

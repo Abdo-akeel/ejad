@@ -6,7 +6,7 @@ import { guard, str } from "@/server/action";
 import { D, db, UserError } from "@/server/db";
 import { audit } from "@/server/audit";
 import { hashPassword } from "@/server/crypto";
-import { createProperty, parse, propertyPatch, propertySchema, updateProperty } from "@/server/properties";
+import { createProperty, parse, receivePhoto, propertyPatch, propertySchema, updateProperty } from "@/server/properties";
 import { createRequest, requestSchema, setStatus, updateRequest } from "@/server/requests";
 import { dispatch } from "@/server/dispatch";
 import { generateBatchPdf } from "@/server/pdf";
@@ -17,7 +17,7 @@ import { assertArea } from "@/server/properties";
 import * as acc from "@/server/accounting";
 import { fmtDateTime, money, normalizePhone, toLatinDigits, tripoliToday } from "@/lib/format";
 import { RENT_MONTHS, RENT_PAYER, type RentPayer, SERIOUSNESS } from "@/lib/labels";
-import type { Result } from "@/lib/result";
+import type { Result, Upload } from "@/lib/result";
 import type { PropertyStatus, RequestSeriousness, RequestStatus } from "@/generated/prisma/enums";
 
 const admin = () => requireRole("admin");
@@ -140,10 +140,14 @@ export async function closeViewing(id: string, status: "done" | "cancelled"): Pr
 }
 
 // ───── العقارات والمكاتب ─────
+export async function adminUploadPhoto(fd: FormData): Promise<Upload> {
+  const s = await admin();
+  return guard(() => receivePhoto(s.userId, fd));
+}
 export async function adminAddProperty(fd: FormData): Promise<Result> {
   const s = await admin();
   return guard(async () => {
-    const p = await createProperty({ userId: s.userId, officeId: str(fd, "officeId") || null }, parse(propertySchema, { ...Object.fromEntries(fd), amenities: fd.getAll("amenities") }), fd.getAll("images").filter((f): f is File => f instanceof File));
+    const p = await createProperty({ userId: s.userId, officeId: str(fd, "officeId") || null }, parse(propertySchema, { ...Object.fromEntries(fd), amenities: fd.getAll("amenities") }), fd.getAll("photos").map(String));
     redirect(`/admin/properties/${p.id}`);
   });
 }
@@ -386,7 +390,8 @@ export async function addAreas(cityId: string, fd: FormData): Promise<Result> {
   return guard(async () => {
     const names = [...new Set(str(fd, "names").split(/[\n،,]/).map((x) => x.trim()).filter(Boolean))];
     if (!names.length) throw new UserError("اكتب اسم منطقة.");
-    const r = await db.area.createMany({ data: names.map((name) => ({ cityId, name })), skipDuplicates: true });
+    const old = new Set((await db.area.findMany({ where: { cityId }, select: { name: true } })).map((a) => a.name));
+    const r = await db.area.createMany({ data: names.filter((n) => !old.has(n)).map((name) => ({ cityId, name })) });
     return { ok: true, message: `أُضيفت ${r.count} منطقة.` };
   });
 }

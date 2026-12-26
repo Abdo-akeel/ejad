@@ -40,7 +40,7 @@
 
 ### رابط المتابعة
 - `/t/<tracking_token>` يفتح جلسة العميل. الرمز عشوائي (24 بايت) ومحدود المحاولات، ولا يظهر في سجل أو صفحة لغير صاحبه.
-- الصور تُعاد ترميزها قبل الحفظ فيسقط EXIF وGPS. لا تستخدم `withMetadata` أو `keepExif`.
+- الصور تُعاد ترميزها قبل الحفظ فيسقط EXIF وGPS. الترميز من `cleanImage` وحدها.
 
 ## ميزات الإطلاق الأول
 - مفتاح `features` في الإعدادات، وكلها موقوفة افتراضياً: `partnerPortal` و`periodClosing` و`whatsappApi` و`metaPixel`. الفحص بـ `feature(...)` في الخادم، ولا يكفي إخفاء الرابط.
@@ -62,14 +62,22 @@
 - حصة المكتب الشريك (`partner_agency_commission_share`) تُخصم من العمولة قبل الصافي: مدين 5100 ودائن 2200.
 - التوزيع: الصافي ناقص الاحتياطي (3900)، ثم 50/50 بين عبدالرحمن وهيثم. لا يتجاوز الكاش الفعلي بعد طرح الأمانات والمستحقات والاحتياطي وما لم يُسحب. الباقي في 3800. إقفال الفترة فقط حين تكون `periodClosing` مفعّلة.
 
+## التشغيل على Cloudflare
+- الخطة المجانية فقط، وبلا خدمة خارجية: الموقع كله داخل كائن دائم واحد قاعدته SQLite (`cloudflare/worker.ts`).
+- ما يختلف بين Cloudflare وجهاز المطور يمر من `src/server/runtime/host.ts` وحده. لا تستورد `node:fs` ولا مكتبة أصلية (native) في كود الخادم. `sharp` للاختبارات والسكربتات فقط، والصور في التشغيل من `src/server/image.ts`.
+- ترقيات القاعدة في `prisma/migrations.ts`. لا تعدّل ترقية نُشرت، ولا تغيّر اسم `Ejad` أو `Files` في `wrangler.jsonc` لأن ذلك يحذف البيانات.
+- الحزمة بعد الضغط أقل من 3 ميغابايت، ومعالجة الطلب الواحد أقل من 30 ثانية: صورة واحدة في كل طلب رفع.
+- داخل `$transaction` استخدم `tx` لا `db`.
+
 ## التكاملات
 - Meta: Pixel + CAPI بـ `event_id` موحد + Webhook لـ Lead Ads يصب في `buyer_requests`.
 - WhatsApp Business API، ومع أي فشل أو غياب إعدادات يظهر زر `wa.me`. كل رسالة تُسجل في `whatsapp_messages_log`.
 - الرموز السرية تُحفظ مشفّرة (AES-256-GCM) ولا تُعرض بعد الحفظ.
 - تنبيهات SLA: ‏`/api/cron/sla` بسر `CRON_SECRET`.
-- PDF: عربي RTL عبر Chromium، والصور بعلامة مائية.
+- PDF: عربي RTL عبر Chromium (Browser Run على Cloudflare)، والصور بعلامة مائية.
 
 ## قبل اعتبار أي مهمة منتهية
 ```
 npm run typecheck && npm test && npm run build && npm run test:http
+npm run cf:build && npm run test:cf   # عند تغيير الخادم أو القاعدة أو المكتبات
 ```

@@ -8,12 +8,12 @@ import { importLead } from "@/server/meta";
 import { sendTemplate } from "@/server/whatsapp";
 import sharp from "sharp";
 import { publicListings, roughBudget } from "@/server/dto";
-import { get, processImage } from "@/server/storage";
+import { get, processImage, smallKey } from "@/server/storage";
 import { refs } from "@/server/refs";
 import { budgetText, matchText } from "@/lib/labels";
 import { db } from "@/server/db";
 import { matchesFor } from "@/server/dto";
-import { propertySchema, updateProperty } from "@/server/properties";
+import { createProperty, propertySchema, storePhoto, updateProperty } from "@/server/properties";
 import { requestSchema, updateRequest } from "@/server/requests";
 import { normalizePhone, toLatinDigits } from "@/lib/format";
 import { addProperty, addRequest, reset, world, type World } from "./fixtures";
@@ -175,13 +175,24 @@ test("الصور المحفوظة بلا EXIF ولا GPS، والاتجاه مح
     .toBuffer();
   expect((await sharp(input).metadata()).exif?.toString("latin1")).toContain("PhoneMaker");
   const out = await processImage(input);
-  for (const key of [out.original, out.watermarked]) {
+  for (const key of [out.original, out.watermarked, smallKey(out.watermarked)]) {
     const file = await get(key);
     const m = await sharp(file).metadata();
     expect([m.exif, m.xmp, m.iptc, m.orientation], key).toEqual([undefined, undefined, undefined, undefined]);
     expect(file.includes("PhoneMaker")).toBe(false);
-    expect([m.width, m.height]).toEqual([800, 1200]);
+    expect([m.width, m.height]).toEqual(key.startsWith("small/") ? [667, 1000] : [800, 1200]);
   }
+});
+test("الصورة لا تُنسب إلا إلى عقار رافعها", async () => {
+  const photo = await storePhoto(w.o1.userId, await sharp({ create: { width: 60, height: 60, channels: 3, background: "#888" } }).png().toBuffer());
+  const add = (o: { id: string; userId: string }, p: string) => createProperty({ userId: o.userId, officeId: o.id }, { purpose: "sale", category: "residential", type: "apartment", price: "1000", currency: "LYD", cityId: w.city.id, areaId: w.areaA.id, size: 100, amenities: [] }, [p]);
+  await expect(add(w.o2, photo)).rejects.toThrow(/التحقق من إحدى الصور/);
+  await expect(add(w.o1, "original/x.jpg")).rejects.toThrow(/التحقق من إحدى الصور/);
+  expect(await db.propertyImage.count({ where: { propertyId: (await add(w.o1, photo)).id } })).toBe(1);
+});
+test("ملف ليس صورة، أو أكبر من ذاكرة الخادم، يُرفض برسالة", async () => {
+  await expect(processImage(Buffer.from("<svg>".repeat(20)))).rejects.toThrow(/تعذرت قراءة/);
+  await expect(processImage(await sharp({ create: { width: 4000, height: 3000, channels: 3, background: "#888" } }).png().toBuffer())).rejects.toThrow(/تعذر تصغير/);
 });
 test("SLA: تنبيه واحد لكل تأخير", async () => {
   const r = await addRequest(w, { phone: "0927770001" });

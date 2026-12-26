@@ -22,8 +22,7 @@ export async function dispatch(userId: string, i: { requestId: string; propertyI
   if (raw) throw new UserError(`راجع صور ووصف ${raw.property.code} قبل إرساله.`);
 
   const out = await db.$transaction(async (tx) => {
-    // القفل يمنع مديرين من إرسال العقار نفسه في اللحظة نفسها دون تحذير
-    await tx.$queryRaw`SELECT id FROM buyer_requests WHERE id = ${i.requestId} FOR UPDATE`;
+    // المعاملات بالدور، فلا يرسل مديران العقار نفسه في اللحظة نفسها دون تحذير
     const r = await tx.buyerRequest.findUniqueOrThrow({ where: { id: i.requestId } });
     if (r.status === "new") throw new UserError("ابدأ البحث أولاً بعد الاتصال بالعميل.");
     if (r.status === "won" || r.status === "lost") throw new UserError("الطلب مغلق.");

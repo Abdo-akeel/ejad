@@ -7,7 +7,7 @@
 - المواصفات الأصلية: `docs/SPEC.md` و`docs/project-brief.md`
 
 ## تجربته على جهازك
-يحتاج [Node.js 22](https://nodejs.org) أو أحدث فقط. قاعدة البيانات تأتي معه.
+يحتاج [Node.js 22.16](https://nodejs.org) أو أحدث فقط. قاعدة البيانات تأتي معه.
 
 - **Windows:** ضع المجلد في مسار إنجليزي مثل `C:\ejad`، ثم انقر مرتين على `start.bat`.
 - **Mac:** من الطرفية داخل المجلد: `./start.command`
@@ -15,43 +15,44 @@
 
 أول مرة تأخذ بضع دقائق وتحتاج إنترنت. بعدها يفتح الموقع على `http://localhost:3000`، وتظهر بيانات الدخول في النافذة نفسها. البيانات محفوظة في `.local`، ومن حذف هذا المجلد يبدأ من جديد. لقاعدة بلا بيانات تجريبية: `npm run local -- --empty` في أول تشغيل. هذا الوضع للتجربة فقط ولا يفتح إلا من الجهاز نفسه.
 
-## نسخة تجريبية مجانية برابط (Render)
-[![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/Abdo-akeel/ejad)
+## النشر على Cloudflare (الخطة المجانية)
+الموقع وقاعدته وملفاته كلها على Cloudflare، بلا اشتراك وبلا خدمة خارجية:
 
-1. اضغط الزر وسجّل الدخول بحساب GitHub.
-2. اكتب كلمات المرور الثلاث التي يطلبها: عبدالرحمن، هيثم، والمكتب التجريبي. اجعلها قوية لأن الرابط عام.
-3. اضغط Apply وانتظر انتهاء البناء. الرابط يظهر أعلى صفحة خدمة `ejad-demo`.
+| الجزء | مكانه |
+|---|---|
+| الموقع والقاعدة | كائن دائم واحد (`Ejad` في `cloudflare/worker.ts`) وقاعدته SQLite داخله |
+| الصور وملفات PDF | كائنات `Files`، موزعة على 16 |
+| توليد PDF | Browser Run |
+| فحص المتأخرات | جدولة كل 15 دقيقة |
 
-الدخول من `/login`: ‏`abdulrahman@ejad.local` و`haitham@ejad.local`. المكتب `tripoli@demo.ejad` يدخل بعد تفعيل «بوابة المكاتب الذاتية» من الإعدادات.
+1. من [Workers & Pages](https://dash.cloudflare.com/?to=/:account/workers-and-pages) اختر Create application ثم GitHub ثم هذا المستودع. الاسم `ejad` كما في `wrangler.jsonc`، وأمر البناء `npm run cf:build`، وأمر النشر `npx wrangler deploy`. بعدها كل دمج في `main` يُنشر وحده.
+2. من Settings ثم Variables and Secrets أضف أسراراً (Secret): ‏`APP_ENCRYPTION_KEY` (‏`openssl rand -hex 32`) و`CRON_SECRET` و`SEED_ABDULRAHMAN_PASSWORD` و`SEED_HAITHAM_PASSWORD`. قبل ضبطها يعرض الموقع «قيد التجهيز».
 
-للتجربة فقط: الموقع ينام بعد 15 دقيقة خمول ويستيقظ ببطء، وقاعدة البيانات المجانية تنتهي بعد 30 يوماً. لا تدخل بيانات عملاء حقيقيين. الإعداد في `render.yaml` و`Dockerfile` و`scripts/hosted.mjs`.
-
-## النشر الفعلي على Cloudflare
-الموقع يعمل في حاوية واحدة (`Dockerfile`) خلف `cloudflare/worker.mjs`، والقاعدة PostgreSQL خارجها. الإعداد في `wrangler.jsonc`. يحتاج خطة Workers Paid.
-
-1. فعّل [Workers Paid](https://dash.cloudflare.com/?to=/:account/workers/plans).
-2. أنشئ قاعدة [PlanetScale Postgres من لوحة Cloudflare](https://dash.cloudflare.com/?to=/:account/workers/hyperdrive?modal=1&type=planetscale&step=1) في منطقة أوروبية. رابط الاتصال المباشر (المنفذ 5432) هو `DATABASE_URL`، ويحتاج مستخدماً يملك إنشاء الجداول.
-3. من [Workers & Pages](https://dash.cloudflare.com/?to=/:account/workers-and-pages) اختر Create application ثم GitHub ثم هذا المستودع. الاسم `ejad` كما في `wrangler.jsonc`، وأمر النشر `npx wrangler deploy`. بعدها كل دمج في `main` يُنشر وحده.
-4. من Settings ثم Variables and Secrets أضف أسراراً (Secret): ‏`DATABASE_URL` و`APP_ENCRYPTION_KEY` (‏`openssl rand -hex 32`) و`CRON_SECRET` و`SEED_ABDULRAHMAN_PASSWORD` و`SEED_HAITHAM_PASSWORD`. قبل ضبطها يعرض الموقع «قيد التجهيز».
-
-- الجداول والحسابات تُنشأ وحدها عند أول تشغيل، بلا بيانات تجريبية. كلمتا المرور تُقرآن عند التأسيس فقط.
+- الجداول والمدن والحسابات تُنشأ وحدها عند أول زيارة، بلا بيانات تجريبية. كلمتا المرور تُقرآن عند التأسيس فقط. الدخول: `abdulrahman@ejad.local` و`haitham@ejad.local`.
 - عند ربط نطاق خاص غيّر `APP_URL` في `wrangler.jsonc`.
-- الصور وملفات PDF داخل القاعدة لأن قرص الحاوية مؤقت، فالنسخة الاحتياطية هي القاعدة مع `APP_ENCRYPTION_KEY`.
-- فحص المتأخرات كل 15 دقيقة يبقي الحاوية مستيقظة. حذفه من `triggers` يخفض التكلفة ويجعل أول زيارة بعد الخمول أبطأ.
-- `wrangler` يعرض تحذيراً عن جدولة الحاويات القديمة. لا يمنع النشر، والانتقال لاحقاً سهل لأن الحاوية لا تحفظ شيئاً.
+- **لا تحذف الـ Worker ولا تغيّر اسم الصنف `Ejad` أو `Files`:** حذفهما يحذف القاعدة والملفات. احفظ `APP_ENCRYPTION_KEY` في مكان منفصل.
+- Cloudflare يحتفظ بنقاط استعادة للقاعدة 30 يوماً، والرجوع إليها يحتاج كوداً (`onNextSessionRestoreBookmark`). لا توجد نسخة احتياطية خارج Cloudflare.
+
+### حدود الخطة المجانية
+| الحد | معناه هنا |
+|---|---|
+| 5 غيغابايت تخزين | كل صورة نحو ميغابايت بنسخها الثلاث، أي قرابة 5000 صورة |
+| 10 دقائق متصفح يومياً | ملفات PDF. عند نفادها يُسجَّل الإرسال وتظهر العروض للعميل، ويُعاد توليد الملف في اليوم التالي |
+| 100 ألف طلب يومياً | الزيارات. عند تجاوزها يتوقف الموقع حتى منتصف الليل بتوقيت UTC |
+| 3 ميغابايت للحزمة بعد الضغط | يظهر حجمها في `npx wrangler deploy --dry-run`. راجعه قبل إضافة مكتبة كبيرة |
+| 30 ثانية معالجة للطلب | لذلك تُرفع كل صورة في طلب مستقل |
 
 ## التشغيل للتطوير
-يحتاج Node 22 وPostgreSQL 16 وChrome أو Chromium.
+يحتاج Node 22.16 أو أحدث، وChrome أو Chromium. القاعدة ملف SQLite في `.local`.
 
 ```bash
-createdb ejad && createdb ejad_test
-cp .env.example .env      # اضبط روابط القاعدة، وولّد APP_ENCRYPTION_KEY وCRON_SECRET
+cp .env.example .env      # ولّد APP_ENCRYPTION_KEY وCRON_SECRET
 npm ci
-npm run db:migrate
-npx prisma generate
+npm run build             # يولّد عميل القاعدة أيضاً
 npm run db:seed           # يطبع كلمتي مرور عبدالرحمن وهيثم مرة واحدة، فاحفظهما
 npm run dev
 ```
+الجداول تُنشأ وتُرقّى وحدها عند بدء التشغيل. لتجربة نسخة Cloudflare نفسها على جهازك: `npm run cf:build && npm run cf:preview`.
 
 بيانات تجريبية لقاعدة فارغة فقط: `npm run db:demo`. يرفض العمل إن وجد عقارات أو طلبات. **لا تشغّله على قاعدة الإنتاج.**
 
@@ -68,7 +69,8 @@ npm run typecheck && npm test && npm run build && npm run test:http
 ```
 - `npm test`: المطابقة والمحاسبة والعزل وقيود قاعدة البيانات.
 - `npm run test:http`: يشغّل البناء الجاهز ويتأكد أن الدور الخطأ مرفوض في كل صفحة ورابط. يحتاج `npm run build` قبله.
-- كلاهما يمسح قاعدة `TEST_DATABASE_URL`، ويرفض أي قاعدة لا ينتهي اسمها بـ `_test`.
+- `npm run test:cf`: يشغّل الحزمة التي تُنشر على محاكي Cloudflare، ويمر من إضافة عقار بـ 12 صورة إلى العرض وملف PDF وتحصيل العمولة. يحتاج `npm run cf:build` قبله و`CHROME_PATH`.
+- الاختبارات تعمل على قاعدة مستقلة في `/tmp` ولا تمس بيانات `.local`.
 
 ## ميزات الإطلاق الأول
 تُدار من `/admin/settings`، قسم «الميزات»، وكلها موقوفة افتراضياً:
@@ -80,53 +82,25 @@ npm run typecheck && npm test && npm run build && npm run test:http
 | الإرسال الآلي عبر WhatsApp Cloud API | يبقى زر `wa.me`، وكل رسالة تُسجل قبل فتح واتساب |
 | Meta Pixel وCAPI | لا تتبع في الموقع. استقبال Lead Ads لا يتأثر |
 
-## النشر على خادم
-يحتاج خادماً دائماً (VPS) لأن الصور وملفات PDF تُحفظ على القرص ويُشغَّل Chrome لتوليد الملفات. لا يصلح لاستضافة serverless كما هو.
-
-1. اضبط `.env` كما في الجدول بالأسفل، ثم:
-   ```bash
-   npm ci && npx prisma generate && npm run db:migrate && npm run db:seed && npm run build && npm start
-   ```
-   `db:seed` آمن للتكرار ولا يغيّر كلمات المرور الموجودة.
-2. ضع أمامه خادماً وسيطاً (Nginx أو Caddy) بشهادة HTTPS. إعداد Nginx المطلوب:
-   ```nginx
-   client_max_body_size 40m;                       # رفع صور العقار
-   location / {
-     proxy_pass http://127.0.0.1:3000;
-     proxy_set_header Host $host;
-     proxy_set_header X-Forwarded-Proto $scheme;
-     proxy_set_header X-Forwarded-For $remote_addr; # استبدال لا إضافة
-     proxy_read_timeout 120s;
-   }
-   ```
-   حد محاولات الدخول يعتمد على `X-Forwarded-For`. إن مرّرته كما وصل من الزائر استطاع تزويره، لذلك لا تفتح المنفذ 3000 للإنترنت.
-3. شغّله بمدير خدمات (systemd أو pm2) ليعود بعد إعادة التشغيل.
-4. النسخ الاحتياطي اليومي يشمل ثلاثة أشياء معاً: القاعدة (`pg_dump`)، ومجلد `STORAGE_DIR`، وقيمة `APP_ENCRYPTION_KEY`. احفظ المفتاح في مكان منفصل.
-
-**قبل الترقية إلى نسخة الإطلاق الأول:** الملف `20261226000700_launch_mvp` يوقف كل المدن عدا طرابلس، ولا يحذف شيئاً. فعّل ما تحتاجه من الإعدادات.
-
-عند كل تحديث: `npm ci && npm run db:migrate && npm run build` ثم أعد تشغيل الخدمة.
+## النشر على خادم خاص (بديل)
+الكود نفسه يعمل على خادم دائم (VPS) بـ `npm ci && npm run build && npm run db:seed && npm start`، بشرط:
+- خادم وسيط (Nginx أو Caddy) بشهادة HTTPS، يستبدل `X-Forwarded-For` بعنوان الزائر ولا يضيف إليه، لأن حد محاولات الدخول يعتمد عليه. لا تفتح المنفذ 3000 للإنترنت، واسمح برفع 13 ميغابايت.
+- نسخ احتياطي يومي يشمل معاً ملف `DATABASE_PATH` (بالأمر `sqlite3 ejad.db ".backup copy.db"`) ومجلد `STORAGE_DIR` وقيمة `APP_ENCRYPTION_KEY`.
 
 ### متغيرات البيئة
 | المتغير | مطلوب | ملاحظة |
 |---|---|---|
-| `DATABASE_URL` | نعم | |
 | `APP_URL` | نعم | يبدأ بـ `https` وبلا شرطة أخيرة. يظهر في رسائل العملاء |
 | `APP_ENCRYPTION_KEY` | نعم | `openssl rand -hex 32`. تغييره يبطل رموز Meta المحفوظة |
-| `CHROME_PATH` | نعم | لتوليد PDF |
-| `STORAGE_DIR` | نعم | مجلد دائم |
-| `STORAGE` | لا | `db` يحفظ الصور وملفات PDF في القاعدة، لاستضافة بقرص مؤقت |
-| `CRON_SECRET` | للـ cron الخارجي | بدونه يبقى `/api/cron/sla` مغلقاً |
-| `SLA_INTERVAL_MINUTES` | لا | الافتراضي 15. الخادم يفحص المتأخرات بنفسه |
+| `DATABASE_PATH` | لا | خارج Cloudflare فقط. الافتراضي `.local/ejad.db` |
+| `STORAGE_DIR` | لا | خارج Cloudflare فقط. الافتراضي `.local/storage` |
+| `CHROME_PATH` | خارج Cloudflare | لتوليد PDF |
+| `CRON_SECRET` | على Cloudflare | يحمي `/api/cron/*`، وبدونه تبقى مغلقة |
+| `SLA_INTERVAL_MINUTES` | لا | الافتراضي 15. الخادم يفحص المتأخرات بنفسه. على Cloudflare صفر لأن الجدولة تستدعيه |
 | `PDF_NO_SANDBOX` | لا | `1` فقط داخل حاوية بصلاحية root |
 | `SEED_*` | لا | بريد وكلمة مرور الشريكين عند التأسيس |
 | `META_APP_SECRET`, `META_VERIFY_TOKEN` | لروابط Webhook | بدونهما يُرفض كل ما يصل |
 | `WHATSAPP_TOKEN`, `WHATSAPP_PHONE_NUMBER_ID` | لا | بدونهما يظهر زر `wa.me` برسالة جاهزة |
-
-### فحص المتأخرات من cron خارجي (اختياري)
-```
-*/15 * * * * curl -fsS -H "Authorization: Bearer $CRON_SECRET" https://DOMAIN/api/cron/sla
-```
 
 ## Meta
 1. فعّل «Meta Pixel وCAPI» من ميزات الإعدادات، ثم من `/admin/integrations` أدخل Pixel ID وCAPI Access Token وPage Access Token. تُحفظ مشفّرة ولا تُعرض بعدها.

@@ -1,7 +1,7 @@
 "use client";
 import { ImagePlus, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import type { Result } from "@/lib/result";
+import type { Result, Upload } from "@/lib/result";
 import { CATEGORY, hasDetail, LEGAL, options, PURPOSE_OFFER, TYPE, TYPES_BY_CATEGORY } from "@/lib/labels";
 import type { Refs } from "@/server/refs";
 import { Choice, CityArea, Money, RentTerms } from "./fields";
@@ -9,6 +9,7 @@ import { ActionForm, Notice } from "./form";
 import { Field, Num, Select } from "./ui";
 
 const MAX_IMAGES = 12;
+type Photo = { file: File; url: string; photo?: string };
 /** يصغّر الصورة قبل الرفع: صور الهاتف كبيرة على اتصال ضعيف. عند التعذر تُرفع كما هي */
 async function shrink(f: File): Promise<File> {
   try {
@@ -19,13 +20,13 @@ async function shrink(f: File): Promise<File> {
     c.getContext("2d")!.drawImage(bmp, 0, 0, c.width, c.height);
     bmp.close();
     const blob = await new Promise<Blob | null>((r) => c.toBlob(r, "image/jpeg", 0.86));
-    return blob && blob.size < f.size ? new File([blob], "image.jpg", { type: "image/jpeg" }) : f;
+    return blob && (k < 1 || blob.size < f.size) ? new File([blob], "image.jpg", { type: "image/jpeg" }) : f;
   } catch {
     return f;
   }
 }
 
-export function PropertyForm(props: { refs: Refs; action: (fd: FormData) => Promise<Result>; offices?: { value: string; label: string }[] }) {
+export function PropertyForm(props: { refs: Refs; action: (fd: FormData) => Promise<Result>; upload: (fd: FormData) => Promise<Upload>; offices?: { value: string; label: string }[] }) {
   const [done, setDone] = useState<Result | null>(null);
   const [round, setRound] = useState(0);
   if (done)
@@ -40,12 +41,13 @@ export function PropertyForm(props: { refs: Refs; action: (fd: FormData) => Prom
   return <Inner key={round} {...props} onDone={setDone} />;
 }
 
-function Inner({ refs, action, offices, onDone }: { refs: Refs; action: (fd: FormData) => Promise<Result>; offices?: { value: string; label: string }[]; onDone: (r: Result) => void }) {
+function Inner({ refs, action, upload, offices, onDone }: { refs: Refs; action: (fd: FormData) => Promise<Result>; upload: (fd: FormData) => Promise<Upload>; offices?: { value: string; label: string }[]; onDone: (r: Result) => void }) {
   const [purpose, setPurpose] = useState("sale");
   const [category, setCategory] = useState("residential");
   const [type, setType] = useState("");
-  const [images, setImages] = useState<{ file: File; url: string }[]>([]);
+  const [images, setImages] = useState<Photo[]>([]);
   const [busy, setBusy] = useState(false);
+  const [sending, setSending] = useState(0);
   const live = useRef(images);
   live.current = images;
   useEffect(() => () => live.current.forEach((i) => URL.revokeObjectURL(i.url)), []);
@@ -62,14 +64,26 @@ function Inner({ refs, action, offices, onDone }: { refs: Refs; action: (fd: For
   const details = ([["rooms", "الغرف"], ["bathrooms", "الحمامات"], ["floor", "الطابق"]] as const).filter(([n]) => hasDetail(type, n));
   async function submit(fd: FormData) {
     if (busy) return { ok: false as const, error: "انتظر حتى تجهز الصور." };
-    images.forEach((i) => fd.append("images", i.file));
+    // صورة في كل طلب. ما رُفع لا يُعاد رفعه إن انقطع الاتصال وأعاد المستخدم الحفظ
+    for (const [n, i] of images.entries()) {
+      if (!i.photo) {
+        setSending(n + 1);
+        const one = new FormData();
+        one.set("photo", i.file);
+        const r = await upload(one);
+        if (!r.ok) return { ok: false as const, error: `الصورة ${n + 1}: ${r.error}` };
+        i.photo = r.photo;
+      }
+      fd.append("photos", i.photo);
+    }
+    setSending(0);
     const r = await action(fd);
     if (r?.ok) onDone(r);
     return r;
   }
 
   return (
-    <ActionForm action={submit} submit="حفظ العقار" pendingText="جارٍ رفع العقار…" reset={false} className="card grid gap-6">
+    <ActionForm action={submit} submit="حفظ العقار" pendingText={sending ? `جارٍ رفع الصورة ${sending} من ${images.length}…` : "جارٍ حفظ العقار…"} reset={false} className="card grid gap-6">
       {offices && (
         <Field label="المكتب المالك للعرض" hint="اتركه فارغاً إن كان العقار من مخزون إيجاد مباشرة.">
           <Select name="officeId" options={offices} empty="مخزون إيجاد" />

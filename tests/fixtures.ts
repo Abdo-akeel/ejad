@@ -1,12 +1,19 @@
-import { execSync } from "node:child_process";
 import { db } from "@/server/db";
+import { host } from "@/server/runtime";
+import { seed } from "@/server/seed";
 import { createProperty, type PropertyInput } from "@/server/properties";
 import { createRequest, setStatus, type RequestInput } from "@/server/requests";
 
+/** يفرغ كل الجداول ثم يؤسسها. المشغّلات تمنع الحذف، فتُرفع لحظة التفريغ وتُعاد كما كانت */
 export async function reset() {
-  const t = await db.$queryRaw<{ tablename: string }[]>`SELECT tablename FROM pg_tables WHERE schemaname = 'public' AND tablename <> '_prisma_migrations'`;
-  await db.$executeRawUnsafe(`TRUNCATE ${t.map((x) => `"${x.tablename}"`).join(",")} RESTART IDENTITY CASCADE`);
-  execSync("npm run -s db:seed", { env: { ...process.env }, stdio: "pipe" });
+  const { exec } = host().sql;
+  const triggers = exec("SELECT name, sql FROM sqlite_master WHERE type = 'trigger'", []).rows as [string, string][];
+  exec("PRAGMA foreign_keys = OFF", []);
+  for (const [name] of triggers) exec(`DROP TRIGGER "${name}"`, []);
+  for (const [t] of exec("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite%' AND name <> '_migrations'", []).rows) exec(`DELETE FROM "${t}"`, []);
+  for (const [, sql] of triggers) exec(sql, []);
+  exec("PRAGMA foreign_keys = ON", []);
+  await seed();
   await db.currency.update({ where: { code: "USD" }, data: { rateToBase: 6, active: true } });
 }
 

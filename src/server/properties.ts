@@ -1,8 +1,9 @@
 import "server-only";
 import { z } from "zod";
-import { db, UserError } from "./db";
+import { db, nextNumber, UserError } from "./db";
 import { audit, notify } from "./audit";
 import { rateOf } from "./settings";
+import { decrypt, encrypt } from "./crypto";
 import { processImage } from "./storage";
 import { parseAmount } from "./accounting";
 import { CATEGORY, FURNISHED, hasDetail, LEASE, LEGAL, PURPOSE, RENT_PAYMENT, TYPE } from "@/lib/labels";
@@ -82,20 +83,37 @@ export async function updateProperty(userId: string, id: string, i: z.infer<type
 }
 
 const LEAK = /(?:\+?\d[\s-]?){8,}/;
-export async function createProperty(actor: { userId: string; officeId: string | null }, input: PropertyInput, files: File[]) {
-  const images = files.filter((f) => f.size > 0);
-  if (images.length > 12) throw new UserError("الحد الأقصى 12 صورة لكل عقار.");
+/**
+ * الصور تُرفع واحدة في كل طلب قبل حفظ العقار، فلا تتجاوز معالجتها حد الخادم المجاني ولا تضيع كلها بانقطاع واحد.
+ * يعود إيصال مشفّر مربوط برافعها، فلا يستطيع المتصفح أن ينسب إلى عقاره صورة ليست له.
+ */
+export async function storePhoto(userId: string, input: Buffer) {
+  return encrypt(JSON.stringify({ userId, ...(await processImage(input)) }));
+}
+export async function receivePhoto(userId: string, fd: FormData) {
+  const f = fd.get("photo");
+  if (!(f instanceof File)) throw new UserError("لم تصل الصورة. حاول مرة أخرى.");
+  return { ok: true as const, photo: await storePhoto(userId, Buffer.from(await f.arrayBuffer())) };
+}
+function openPhoto(userId: string, receipt: string) {
+  try {
+    const { userId: by, original, watermarked } = JSON.parse(decrypt(receipt)) as Record<string, string>;
+    if (by === userId && original && watermarked) return { original, watermarked };
+  } catch {}
+  throw new UserError("تعذر التحقق من إحدى الصور. أعد إضافتها.");
+}
+
+export async function createProperty(actor: { userId: string; officeId: string | null }, input: PropertyInput, photos: string[]) {
+  if (photos.length > 12) throw new UserError("الحد الأقصى 12 صورة لكل عقار.");
   await assertArea(input.cityId, [input.areaId]);
   assertNoPhone(input.highlights, input.description);
   const price = parseAmount(input.price);
   const fx = await rateOf(input.currency);
-  const stored: Awaited<ReturnType<typeof processImage>>[] = [];
-  for (const f of images) stored.push(await processImage(Buffer.from(await f.arrayBuffer())));
+  const stored = photos.map((r) => openPhoto(actor.userId, r));
 
   return db.$transaction(async (tx) => {
     const prefix = input.purpose === "sale" ? "S" : "L";
-    const seq = await tx.codeSequence.upsert({ where: { prefix }, create: { prefix, last: 1 }, update: { last: { increment: 1 } } });
-    const code = `${prefix}-${String(seq.last).padStart(3, "0")}`;
+    const code = `${prefix}-${String(await nextNumber(tx, prefix)).padStart(3, "0")}`;
     const { amenities, price: _p, ...rest } = input;
     const p = await tx.property.create({
       data: {

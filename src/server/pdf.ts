@@ -1,22 +1,20 @@
 import "server-only";
-import { readFile } from "node:fs/promises";
-import path from "node:path";
-import sharp from "sharp";
 import { db } from "./db";
 import { toPublicProperty } from "./dto";
-import { get, put } from "./storage";
+import { host } from "./runtime";
+import { get, put, smallKey } from "./storage";
 import { budgetText, CATEGORY, LEGAL, matchText, PURPOSE, PURPOSE_OFFER, rentRows, TYPE, wantedLabel } from "@/lib/labels";
 import { fmtDate, money } from "@/lib/format";
 
 const esc = (s: unknown) => String(s ?? "").replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 const ltr = (s: unknown) => `<bdi dir="ltr">${esc(s)}</bdi>`;
-const asset = (p: string) => readFile(path.join(process.cwd(), "public", p));
+const asset = async (p: string) => Buffer.from(await host().asset(p));
 const uri = (b: Buffer, mime: string) => `data:${mime};base64,${b.toString("base64")}`;
 
 export const MARK = `<svg viewBox="0 0 597 552" fill="none"><g fill="currentColor"><path id="c" d="M0 219V68A68 68 0 0 1 68 0H229V80H80V219Z"/><path d="M597 219V68A68 68 0 0 0 529 0H368V80H517V219Z"/><path d="M0 333V484A68 68 0 0 0 68 552H229V472H80V333Z"/><path d="M597 333V484A68 68 0 0 1 529 552H368V472H517V333Z"/></g><path fill="#D8CEC0" d="M298.500 178 396 276 298.500 374 201 276Z"/></svg>`;
 
 async function fonts() {
-  const css = await readFile(path.join(process.cwd(), "src/styles/brand-fonts.css"), "utf8");
+  const css = (await asset("fonts/brand-fonts.css")).toString("utf8");
   const files = [...new Set([...css.matchAll(/\/fonts\/([\w.-]+)/g)].map((m) => m[1]))];
   let out = css;
   for (const f of files) out = out.replaceAll(`/fonts/${f}`, uri(await asset(`fonts/${f}`), "font/woff2"));
@@ -55,7 +53,7 @@ export async function offerHtml(batchId: string) {
   const pages = await Promise.all(
     b.items.map(async (i, n) => {
       const p = toPublicProperty(i.property);
-      const imgs = await Promise.all(i.property.images.map(async (im) => uri(await sharp(await get(im.watermarked)).resize({ width: 1100, withoutEnlargement: true }).jpeg({ quality: 80 }).toBuffer(), "image/jpeg")));
+      const imgs = await Promise.all(i.property.images.map(async (im) => uri(await get(smallKey(im.watermarked)), "image/jpeg")));
       const spec = [
         ["المساحة", `${ltr(p.size)} م²`],
         p.rooms != null && ["الغرف", ltr(p.rooms)],
@@ -78,7 +76,7 @@ export async function offerHtml(batchId: string) {
       </section>`;
     }),
   );
-  const logo = uri(await sharp(await asset("brand/logo.png")).png().toBuffer(), "image/png");
+  const logo = uri(await asset("brand/logo.png"), "image/png");
   const want = [`${PURPOSE[r.purpose]} ${wantedLabel(r)}`, [r.city?.name, r.area?.name].filter(Boolean).join("، "), r.budgetMax && `الميزانية حتى ${budgetText(r)}`].filter(Boolean) as string[];
   return `<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><title>عروض إيجاد ${esc(r.trackingCode)}</title><style>${await fonts()}
   @page{size:A4;margin:0}*{box-sizing:border-box;margin:0}body{font-family:var(--brand-font);color:#222624;font-size:12pt;line-height:1.7;-webkit-print-color-adjust:exact}
@@ -102,29 +100,8 @@ export async function offerHtml(batchId: string) {
   ${pages.join("")}</body></html>`;
 }
 
-export async function renderPdf(html: string) {
-  const { default: puppeteer } = await import("puppeteer-core");
-  const executablePath = process.env.CHROME_PATH;
-  if (!executablePath) throw new Error("CHROME_PATH غير مضبوط");
-  // المهلة طويلة لأن الخوادم الصغيرة تشغّل المتصفح ببطء
-  const timeout = 120_000;
-  const browser = await puppeteer.launch({ executablePath, headless: true, timeout, args: ["--disable-dev-shm-usage", "--disable-gpu", ...(process.env.PDF_NO_SANDBOX === "1" ? ["--no-sandbox"] : [])] });
-  try {
-    const page = await browser.newPage();
-    // الملف مكتفٍ بذاته: لا سكربتات ولا طلبات شبكة من داخل المستند
-    await page.setJavaScriptEnabled(false);
-    await page.setRequestInterception(true);
-    page.on("request", (q) => (/^(data|about):/.test(q.url()) ? q.continue() : q.abort()));
-    await page.setContent(html, { waitUntil: "load", timeout });
-    await page.evaluateHandle("document.fonts.ready").catch(() => {});
-    return Buffer.from(await page.pdf({ format: "A4", printBackground: true, preferCSSPageSize: true, timeout }));
-  } finally {
-    await browser.close();
-  }
-}
-
 export async function generateBatchPdf(batchId: string) {
-  const key = await put(`pdf/${batchId}.pdf`, await renderPdf(await offerHtml(batchId)));
+  const key = await put(`pdf/${batchId}.pdf`, await host().pdf(await offerHtml(batchId)));
   await db.dispatchBatch.update({ where: { id: batchId }, data: { pdfPath: key } });
   return key;
 }
