@@ -5,7 +5,7 @@ import sharp from "sharp";
 import { db } from "./db";
 import { toPublicProperty } from "./dto";
 import { get, put } from "./storage";
-import { CATEGORY, LEGAL, PURPOSE, PURPOSE_OFFER, rentRows, TYPE, wantedLabel } from "@/lib/labels";
+import { budgetText, CATEGORY, LEGAL, matchText, PURPOSE, PURPOSE_OFFER, rentRows, TYPE, wantedLabel } from "@/lib/labels";
 import { fmtDate, money } from "@/lib/format";
 
 const esc = (s: unknown) => String(s ?? "").replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
@@ -30,11 +30,12 @@ export async function offerHtml(batchId: string) {
     select: {
       sentAt: true,
       note: true,
-      request: { select: { trackingCode: true, purpose: true, category: true, type: true, altTypes: true, budgetMax: true, currency: true, buyer: { select: { name: true } }, city: { select: { name: true } }, area: { select: { name: true } } } },
+      request: { select: { trackingCode: true, purpose: true, category: true, type: true, altTypes: true, budgetMax: true, budgetPeriod: true, currency: true, buyer: { select: { name: true } }, city: { select: { name: true } }, area: { select: { name: true } } } },
       items: {
         orderBy: { matchScore: "desc" },
         select: {
           matchScore: true,
+          matchDiff: true,
           priceSnapshot: true,
           currency: true,
           property: {
@@ -67,8 +68,8 @@ export async function offerHtml(batchId: string) {
       return `<section class="page offer">
         <header><span class="mk">${MARK}</span><span>عرض ${ltr(n + 1)} من ${ltr(b.items.length)}</span></header>
         <div class="gallery n${imgs.length}">${imgs.length ? imgs.map((s) => `<img src="${s}">`).join("") : `<div class="noimg">${MARK}<p>الصور متاحة عند الطلب</p></div>`}</div>
-        <div class="head"><div><p class="code">${ltr(p.code)}</p><h2>${TYPE[p.type]} ${PURPOSE_OFFER[p.purpose]}</h2><p class="where">${esc(p.city)}، ${esc(p.area)}</p></div>
-        <div class="fit"><b>${ltr(`${i.matchScore}%`)}</b><span>مطابقة لطلبك</span></div></div>
+        <div class="head"><div><p class="code">${ltr(p.code)}</p><h2>${TYPE[p.type]} ${PURPOSE_OFFER[p.purpose]}</h2><p class="where">${esc(p.city)}، ${esc(p.area)}</p></div></div>
+        <p class="fit">${esc(matchText(i.matchDiff, i.matchScore))}</p>
         <p class="price">${ltr("")}${esc(money(String(i.priceSnapshot), i.currency))}${p.purpose === "rent" ? " <small>شهرياً</small>" : ""}</p>
         <dl>${spec.map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join("")}</dl>
         ${p.amenities.length ? `<ul class="am">${p.amenities.map((a) => `<li>${esc(a)}</li>`).join("")}</ul>` : ""}
@@ -78,7 +79,7 @@ export async function offerHtml(batchId: string) {
     }),
   );
   const logo = uri(await sharp(await asset("brand/logo.png")).png().toBuffer(), "image/png");
-  const want = [`${PURPOSE[r.purpose]} ${wantedLabel(r)}`, [r.city?.name, r.area?.name].filter(Boolean).join("، "), r.budgetMax && `الميزانية حتى ${money(String(r.budgetMax), r.currency)}`].filter(Boolean) as string[];
+  const want = [`${PURPOSE[r.purpose]} ${wantedLabel(r)}`, [r.city?.name, r.area?.name].filter(Boolean).join("، "), r.budgetMax && `الميزانية حتى ${budgetText(r)}`].filter(Boolean) as string[];
   return `<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><title>عروض إيجاد ${esc(r.trackingCode)}</title><style>${await fonts()}
   @page{size:A4;margin:0}*{box-sizing:border-box;margin:0}body{font-family:var(--brand-font);color:#222624;font-size:12pt;line-height:1.7;-webkit-print-color-adjust:exact}
   .page{width:210mm;height:296.8mm;padding:16mm;position:relative;overflow:hidden;break-after:page}.page:last-child{break-after:auto}
@@ -86,11 +87,11 @@ export async function offerHtml(batchId: string) {
   .cover h1{font-size:30pt;line-height:1.35;color:#46513B;font-weight:700}.cover .to{font-size:14pt;margin-top:4mm}.want{border-top:.4mm solid #D8CEC0;padding-top:6mm;margin-top:8mm;display:grid;gap:1.5mm}
   .cover .meta{display:flex;justify-content:space-between;font-size:10.5pt;border-top:.4mm solid #D8CEC0;padding-top:5mm}
   header,footer{display:flex;justify-content:space-between;align-items:center;font-size:10pt;color:#46513B}header{margin-bottom:7mm}.mk svg{width:9mm;display:block;color:#46513B}
-  .gallery{height:112mm;display:grid;gap:2.5mm;grid-template-columns:2fr 1fr;grid-auto-rows:1fr}.gallery img{width:100%;height:100%;object-fit:cover;border-radius:2mm;min-height:0}
+  .gallery{height:104mm;display:grid;gap:2.5mm;grid-template-columns:2fr 1fr;grid-auto-rows:1fr}.gallery img{width:100%;height:100%;object-fit:cover;border-radius:2mm;min-height:0}
   .gallery.n0,.gallery.n1{grid-template-columns:1fr}.gallery.n2{grid-template-columns:1fr 1fr}.gallery.n3 img:first-child{grid-row:span 2}.gallery.n4 img:first-child{grid-row:span 3}
   .noimg{background:#F7F4EE;border-radius:2mm;display:grid;place-content:center;justify-items:center;gap:4mm}.noimg svg{width:26mm;color:#46513B}
   .head{display:flex;justify-content:space-between;align-items:flex-start;margin-top:8mm}.code{font-weight:600;color:#46513B}h2{font-size:21pt;line-height:1.4}.where{font-size:12.5pt}
-  .fit{border:.6mm solid #46513B;border-radius:3mm;padding:3mm 6mm;text-align:center;color:#46513B}.fit b{display:block;font-size:20pt;line-height:1.2}.fit span{font-size:9.5pt}
+  .fit{background:#F7F4EE;border-radius:2mm;padding:1.5mm 4mm;margin-top:2.5mm;font-weight:600;color:#46513B;font-size:11.5pt;line-height:1.5;max-height:14mm;overflow:hidden}
   .price{font-size:19pt;font-weight:700;color:#46513B;margin:4mm 0 5mm}.price small{font-size:11pt;font-weight:400}
   dl{display:grid;grid-template-columns:repeat(3,1fr);border-top:.4mm solid #D8CEC0}dl div{padding:2.6mm 0;border-bottom:.4mm solid #D8CEC0}dt{font-size:9.5pt}dd{font-weight:600}
   .am{list-style:none;padding:0;display:flex;flex-wrap:wrap;gap:2mm;margin-top:5mm}.am li{background:#F7F4EE;border-radius:1.5mm;padding:.8mm 3mm;font-size:10.5pt}.hl{margin-top:4mm;max-height:20mm;overflow:hidden}

@@ -10,13 +10,15 @@ import { Back, Badge, Card, Field, Num, PageHead, Scroll, Select, Specs } from "
 import { requireRole } from "@/server/auth";
 import { adminProperty } from "@/server/dto";
 import { refs } from "@/server/refs";
+import { getSetting } from "@/server/settings";
+import { isStale } from "@/server/sla";
 import { ago, fmtDate, money, num } from "@/lib/format";
 import { CATEGORY, furnishedKey, hasDetail, LEGAL, options, PROPERTY_STATUS, rentRows, RESPONSE } from "@/lib/labels";
 
 export default async function PropertyDetails({ params }: { params: Promise<{ id: string }> }) {
   await requireRole("admin");
   const { id } = await params;
-  const [p, { currencies }] = await Promise.all([adminProperty(id), refs()]);
+  const [p, { currencies }, { confirmDays }] = await Promise.all([adminProperty(id), refs(), getSetting("sla")]);
   if (!p) notFound();
   return (
     <>
@@ -114,7 +116,9 @@ export default async function PropertyDetails({ params }: { params: Promise<{ id
             <ActionForm action={setPropertyStatus.bind(null, id)} submit="تغيير الحالة" reset={false}>
               <Select key={p.status} name="status" aria-label="حالة العقار" defaultValue={p.status} options={options(PROPERTY_STATUS)} />
             </ActionForm>
-            <p className="mt-4 mb-2 border-t border-sand pt-3 text-sm text-muted">آخر تأكيد توفر {ago(p.lastConfirmedAt)}.</p>
+            <p className={`mt-4 mb-2 border-t border-sand pt-3 text-sm ${isStale(p, confirmDays) ? "font-semibold text-alert" : "text-muted"}`}>
+              آخر تأكيد توفر {ago(p.lastAvailabilityConfirmedAt)}، {fmtDate(p.lastAvailabilityConfirmedAt)}.{isStale(p, confirmDays) && " اتصل بصاحبه قبل إرساله لأي عميل."}
+            </p>
             <ActionForm action={confirmProperty.bind(null, id)} submit="ما زال متاحاً" pendingText="…" tone="btn-ghost" small className="grid gap-2" />
           </Card>
           <Card title="بيانات سرية" className="bg-warm!">

@@ -32,7 +32,10 @@ const MAX = 12 * 1024 * 1024;
 let mark: Promise<Buffer> | undefined;
 const logo = () => (mark ??= readFile(path.join(process.cwd(), "public/brand/logo-white.png")));
 
-/** يعيد ترميز الصورة: يحذف بيانات الموقع EXIF، وينتج نسخة أصلية ونسخة بعلامة مائية */
+/**
+ * يعيد ترميز الصورة قبل أي حفظ أو علامة مائية. sharp لا ينقل EXIF وGPS وXMP إلا بطلب withMetadata/keepExif،
+ * فلا تُضفهما هنا: موقع التصوير يكشف العنوان. الاتجاه يُطبَّق على البكسلات أولاً بـ rotate().
+ */
 export async function processImage(input: Buffer) {
   if (input.length > MAX) throw new UserError("حجم الصورة أكبر من 12 ميغابايت.");
   let base: Buffer;

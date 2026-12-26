@@ -10,8 +10,9 @@ const s = (v: unknown) => (v == null ? "" : String(v));
 export default async function EditRequest({ params }: { params: Promise<{ id: string }> }) {
   await requireRole("admin");
   const { id } = await params;
-  const [r, lists] = await Promise.all([adminRequest(id), refs()]);
+  const r = await adminRequest(id);
   if (!r) notFound();
+  const lists = await refs(r.cityId);
   return (
     <div className="max-w-2xl">
       <Back href={`/admin/requests/${id}`}>الطلب</Back>
@@ -29,6 +30,7 @@ export default async function EditRequest({ params }: { params: Promise<{ id: st
           areaId: s(r.areaId),
           altAreaIds: r.altAreas.map((a) => a.areaId),
           budgetMax: s(r.budgetMax),
+          budgetPeriod: r.budgetPeriod ?? "monthly",
           currency: r.currency,
           sizeMin: s(r.sizeMin),
           sizeMax: s(r.sizeMax),

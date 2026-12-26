@@ -4,7 +4,7 @@ import { Card, Empty, Num, PageHead, Select } from "@/components/ui";
 import { requireRole } from "@/server/auth";
 import { partnerProperties, partnerRequests } from "@/server/dto";
 import { ago, money, num } from "@/lib/format";
-import { acceptedTypes, PURPOSE, rentRows, wantedLabel } from "@/lib/labels";
+import { acceptedTypes, budgetText, PURPOSE, rentRows, wantedLabel } from "@/lib/labels";
 
 export default async function PartnerRequests() {
   const s = await requireRole("partner");
@@ -25,7 +25,7 @@ export default async function PartnerRequests() {
                   {[r.city, r.area].filter(Boolean).join("، ")}
                   {r.altAreas.length > 0 && <span className="text-muted">، أو {r.altAreas.join("، ")}</span>}
                 </p>
-                {r.budget && <p className="font-semibold text-olive">في حدود {money(r.budget, r.currency)}</p>}
+                {r.budget && <p className="font-semibold text-olive">في حدود {budgetText({ ...r, budgetMax: r.budget })}</p>}
                 {(r.sizeMin || r.sizeMax) && (
                   <p>
                     المساحة {r.sizeMin && <>من <Num>{num(r.sizeMin)}</Num> </>}

@@ -6,7 +6,11 @@ import { decrypt, encrypt, verifyMetaSignature } from "@/server/crypto";
 import { runSlaCheck, workHoursBetween } from "@/server/sla";
 import { importLead } from "@/server/meta";
 import { sendTemplate } from "@/server/whatsapp";
-import { roughBudget } from "@/server/dto";
+import sharp from "sharp";
+import { publicListings, roughBudget } from "@/server/dto";
+import { get, processImage } from "@/server/storage";
+import { refs } from "@/server/refs";
+import { budgetText, matchText } from "@/lib/labels";
 import { db } from "@/server/db";
 import { matchesFor } from "@/server/dto";
 import { propertySchema, updateProperty } from "@/server/properties";
@@ -60,6 +64,7 @@ beforeAll(async () => {
   w = await world();
 });
 test("Lead Ads: طلب واحد لكل lead مع ترك الناقص للمدير", async () => {
+  await db.city.update({ where: { name: "مصراتة" }, data: { active: true } });
   const f = [{ name: "full_name", values: ["سالم"] }, { name: "phone_number", values: ["+218911234567"] }, { name: "المدينة", values: ["مصراتة"] }, { name: "الميزانية", values: ["٢٥٠,٠٠٠ دينار"] }, { name: "نوع_العقار", values: ["حوش"] }, { name: "الغرض", values: ["إيجار"] }];
   expect((await importLead("L1", f)).status).toBe("created");
   expect((await importLead("L1", f)).status).toBe("duplicate");
@@ -131,6 +136,53 @@ test("ما لا معنى له في النوع أو الغرض لا يُحفظ", 
   expect(requestSchema.safeParse({ ...base, leaseMonths: "7" }).success).toBe(false);
   expect(propertySchema.shape.furnished.parse("")).toBeUndefined();
 });
+test("الإطلاق على طرابلس وحدها، والطلب القديم في مدينة موقوفة يبقى قابلاً للتعديل", async () => {
+  await db.city.updateMany({ where: { name: { not: "طرابلس" } }, data: { active: false } });
+  expect((await refs()).cities.map((c) => c.name)).toEqual(["طرابلس"]);
+  expect(await db.city.count()).toBeGreaterThan(80);
+  const sabha = await db.area.findFirstOrThrow({ where: { city: { name: "سبها" } } });
+  const at = { cityId: sabha.cityId, areaId: sabha.id };
+  await expect(addRequest(w, { phone: "0927770010", ...at })).rejects.toThrow("المدينة");
+  const old = await addRequest(w, { phone: "0927770011" });
+  await db.buyerRequest.update({ where: { id: old.id }, data: at });
+  const input = requestSchema.parse({ purpose: "sale", category: "residential", type: "house", ...at, budgetMax: "5", currency: "LYD", name: "سالم", phone: "0927770011" });
+  await updateRequest(w.admin.id, old.id, input);
+  expect((await refs(sabha.cityId)).cities.map((c) => c.name)).toContain("سبها");
+  const p = await addProperty(w, null, w.admin.id);
+  await db.property.update({ where: { id: p.id }, data: { status: "public", ...at } });
+  expect((await publicListings()).map((x) => x.id)).not.toContain(p.id);
+});
+test("الميزانية السنوية تُقارن بالإيجار الشهري", async () => {
+  const rent = { purpose: "rent", budgetPeriod: "annual", budgetMax: 24000 } as const;
+  expect(go(rent, { purpose: "rent", price: 2000 }).notes).toContainEqual({ ok: true, text: "ضمن الميزانية" });
+  expect(go(rent, { purpose: "rent", price: 2300 }).eligible).toBe(false);
+  expect(budgetText({ ...rent, currency: "LYD" })).toBe("24,000 د.ل سنوياً");
+  const r = await addRequest(w, { phone: "0927770012", purpose: "rent", budgetPeriod: "annual", budgetMax: "24000" });
+  expect((await db.buyerRequest.findUniqueOrThrow({ where: { id: r.id } })).budgetPeriod).toBe("annual");
+});
+test("العميل يقرأ الفرق نصاً بدل النسبة", () => {
+  const names = { elevator: "مصعد (أصنصير)" };
+  const m = match({ ...R, amenities: [{ key: "elevator", level: "preferred" }] }, { ...P, amenities: [] }, { LYD: 1 }, DEFAULTS.matching, names);
+  expect(matchText(m.diff, m.score)).toBe("مطابق — بدون مصعد");
+  expect(matchText([], 100)).toBe("مطابق لكل ما طلبته");
+  expect(matchText(null, 78)).not.toContain("78");
+});
+test("الصور المحفوظة بلا EXIF ولا GPS، والاتجاه محفوظ", async () => {
+  const input = await sharp({ create: { width: 1200, height: 800, channels: 3, background: "#888" } })
+    .jpeg()
+    .withExif({ IFD0: { Make: "PhoneMaker", Copyright: "Owner" }, IFD3: { GPSLatitudeRef: "N", GPSLatitude: "32/1 53/1 0/1", GPSLongitudeRef: "E", GPSLongitude: "13/1 11/1 0/1" } })
+    .withMetadata({ orientation: 6 })
+    .toBuffer();
+  expect((await sharp(input).metadata()).exif?.toString("latin1")).toContain("PhoneMaker");
+  const out = await processImage(input);
+  for (const key of [out.original, out.watermarked]) {
+    const file = await get(key);
+    const m = await sharp(file).metadata();
+    expect([m.exif, m.xmp, m.iptc, m.orientation], key).toEqual([undefined, undefined, undefined, undefined]);
+    expect(file.includes("PhoneMaker")).toBe(false);
+    expect([m.width, m.height]).toEqual([800, 1200]);
+  }
+});
 test("SLA: تنبيه واحد لكل تأخير", async () => {
   const r = await addRequest(w, { phone: "0927770001" });
   await db.buyerRequest.update({ where: { id: r.id }, data: { searchingAt: new Date(Date.now() - 72 * 3600e3) } });
@@ -139,7 +191,7 @@ test("SLA: تنبيه واحد لكل تأخير", async () => {
   expect((await runSlaCheck()).created).toBe(0);
 });
 test("واتساب بلا إعدادات يعيد رابط wa.me ويسجل", async () => {
-  const s = await sendTemplate("ejad_request_received", "218911234567", ["سالم", "EJ-1"]);
+  const s = await sendTemplate("ejad_request_received", "218911234567", ["سالم", "EJ-1", "tok"]);
   expect(s.sent).toBe(false);
   expect(s.link).toContain("https://wa.me/218911234567?text=");
   expect((await db.whatsappMessage.findFirstOrThrow()).status).toBe("fallback");
@@ -163,7 +215,7 @@ test("عقار لم يُؤكد توفره: تنبيه واحد في اليوم",
   await runSlaCheck();
   const count = () => db.notification.count({ where: { type: "stale" } });
   const before = await count();
-  await db.property.update({ where: { id: p.id }, data: { lastConfirmedAt: new Date(Date.now() - 15 * 86400e3) } });
+  await db.property.update({ where: { id: p.id }, data: { lastAvailabilityConfirmedAt: new Date(Date.now() - 15 * 86400e3) } });
   await runSlaCheck();
   await runSlaCheck();
   expect(await count()).toBe(before + 1);

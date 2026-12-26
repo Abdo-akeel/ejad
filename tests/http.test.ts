@@ -5,6 +5,7 @@ import { afterAll, beforeAll, expect, test } from "vitest";
 import sharp from "sharp";
 import { db } from "@/server/db";
 import { sha256 } from "@/server/crypto";
+import { setSetting } from "@/server/settings";
 import { dispatch } from "@/server/dispatch";
 import { processImage } from "@/server/storage";
 import { addProperty, addRequest, reset, SECRET_ADDRESS, SECRET_OWNER, world } from "./fixtures";
@@ -20,6 +21,7 @@ const get = (path: string, who = "anon", init: RequestInit = {}) => fetch(base +
 beforeAll(async () => {
   if (!existsSync(".next/BUILD_ID")) throw new Error("شغّل npm run build أولاً");
   await reset();
+  await setSetting("features", { partnerPortal: true, periodClosing: true, whatsappApi: true, metaPixel: true });
   const w = await world();
   const session = async (name: string, jar: string, data: { role: "admin" | "partner" | "client"; userId?: string; requestId?: string }) => {
     await db.session.create({ data: { ...data, tokenHash: sha256(name), expiresAt: new Date(Date.now() + 1e6) } });
@@ -38,6 +40,7 @@ beforeAll(async () => {
   await db.property.update({ where: { id: ids.publicProp }, data: { status: "public" } });
   const [r1, r2] = [await addRequest(w), await addRequest(w, { phone: "0925550009", name: "زبون آخر" })];
   ids.req = r1.id;
+  ids.token = r1.trackingToken;
   const d = await dispatch(w.admin.id, { requestId: r1.id, propertyIds: [ids.sentProp] });
   if (!d.ok || !d.pdf) throw new Error("لم يُولّد PDF، اضبط CHROME_PATH");
   ids.batch = d.batchId;
@@ -167,4 +170,38 @@ test("أحداث Meta: PageView فقط ومع حد للمعدل", async () => {
   expect((await send({ ...ok, path: "https://evil.test" })).status).toBe(400);
   const codes = await Promise.all(Array.from({ length: 65 }, () => send(ok).then((r) => r.status)));
   expect(codes).toContain(429);
+});
+
+test("رابط المتابعة الخاص يفتح طلب صاحبه فقط، ومحاولاته محدودة", async () => {
+  const open = (t: string, ip: string) => get(`/t/${t}`, "anon", { headers: { "x-forwarded-for": ip } });
+  expect(ids.token).toMatch(/^[\w-]{32}$/);
+  const ok = await open(ids.token, "8.8.8.1");
+  expect([ok.status, ok.headers.get("location")]).toEqual([303, "/track"]);
+  const session = ok.headers.get("set-cookie")!;
+  expect(session).toMatch(/ejad_track=.*HttpOnly/i);
+  const html = await (await get("/track", "anon", { headers: { cookie: session.split(";")[0] } })).text();
+  expect(html).toContain("S-001");
+  expect(html).not.toMatch(/\d+%/);
+
+  const bad = await open("A".repeat(32), "8.8.8.2");
+  expect([bad.headers.get("location"), bad.headers.get("set-cookie")]).toEqual(["/track?link=invalid", null]);
+  // بعد استنفاد الحد يُرفض حتى الرمز الصحيح من العنوان نفسه
+  await Promise.all(Array.from({ length: 30 }, (_, i) => open(`${"B".repeat(30)}${10 + i}`, "8.8.8.2")));
+  expect((await open(ids.token, "8.8.8.2")).headers.get("location")).toBe("/track?link=invalid");
+});
+
+test("الميزات المعطلة: لا بوابة مكاتب ولا تكاملات، والنواة تعمل", async () => {
+  await setSetting("features", { partnerPortal: false, periodClosing: false, whatsappApi: false, metaPixel: false });
+  for (const p of ["/partner", "/partner/properties/new"]) expect((await get(p, "office1")).headers.get("location"), p).toBe("/login");
+  expect((await get(`/api/images/${ids.sentImg}`, "office1")).status).toBe(404);
+  const admin = await (await get("/admin", "admin")).text();
+  expect(admin).not.toContain('href="/admin/integrations"');
+  for (const p of pages("admin")) expect((await get(p, "admin")).status, p).toBe(200);
+  const home = await (await get("/")).text();
+  for (const s of ["رسوم بحث", "رسوم البحث", "دخول المكاتب", "3%"]) expect(home).not.toContain(s);
+  expect(home).toContain("2% من قيمة الصفقة");
+  const form = await (await get("/request")).text();
+  expect(form).not.toContain("رسوم");
+  expect(form).not.toContain("بنغازي");
+  expect((await get(`/api/batches/${ids.batch}/pdf`, "client1")).status).toBe(200);
 });

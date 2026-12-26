@@ -23,21 +23,23 @@ const ACCOUNTS: A[] = [
   ["1200", "ذمم العملاء", "asset", { system: true }],
   ["1500", "أصول ثابتة ومعدات", "asset"],
   ["2000", "الالتزامات", "liability", { group: true }],
-  ["2100", "رسوم بحث محصّلة أمانة", "liability", { system: true }],
-  ["2200", "مستحقات المكاتب الشريكة", "liability"],
+  ["2100", "أمانات العملاء (رسوم البحث)", "liability", { system: true }],
+  ["2200", "مستحقات المكاتب الشريكة", "liability", { system: true }],
   ["2300", "مصروفات مستحقة", "liability"],
   ["3000", "حقوق الشركاء", "equity", { group: true }],
   ["3110", "رأس مال عبدالرحمن", "equity"],
   ["3120", "رأس مال هيثم", "equity"],
   ["3210", "جاري الشريك عبدالرحمن", "equity", { system: true }],
   ["3220", "جاري الشريك هيثم", "equity", { system: true }],
+  ["3800", "أرباح غير موزعة", "equity", { system: true }],
+  ["3900", "احتياطي التشغيل والإعلانات", "equity", { system: true }],
   ["4000", "الإيرادات", "revenue", { group: true }],
   ["4100", "إيراد العمولات", "revenue", { system: true }],
   ["4200", "إيراد رسوم البحث", "revenue", { system: true }],
   ["4800", "إيرادات أخرى", "revenue"],
   ["4900", "أرباح فروق العملة", "revenue", { system: true }],
   ["5000", "المصروفات", "expense", { group: true }],
-  ["5100", "حصة المكاتب الشريكة من العمولة", "expense"],
+  ["5100", "حصة المكاتب الشريكة من العمولة", "expense", { system: true }],
   ["5200", "إعلانات وتسويق", "expense"],
   ["5300", "رواتب ومكافآت", "expense"],
   ["5400", "إيجار المكتب", "expense"],
@@ -52,7 +54,9 @@ const regionNames = Object.keys(LIBYA);
 await db.region.createMany({ data: regionNames.map((name, sort) => ({ name, sort })), skipDuplicates: true });
 const regionId = Object.fromEntries((await db.region.findMany()).map((r) => [r.name, r.id]));
 const cities = Object.entries(LIBYA).flatMap(([region, c]) => Object.entries(c).map(([name, areas]) => ({ region, name, areas })));
-await db.city.createMany({ data: cities.map((c, sort) => ({ name: c.name, regionId: regionId[c.region], sort })), skipDuplicates: true });
+// الإطلاق الأول في طرابلس. بقية المدن تُؤسس موقوفة وتُفعّل من /admin/settings، وإعادة التشغيل لا تغيّر ما فعّلته الإدارة
+const LAUNCH_CITY = "طرابلس";
+await db.city.createMany({ data: cities.map((c, sort) => ({ name: c.name, regionId: regionId[c.region], sort, active: c.name === LAUNCH_CITY })), skipDuplicates: true });
 const cityId = Object.fromEntries((await db.city.findMany()).map((c) => [c.name, c.id]));
 await db.area.createMany({ data: cities.flatMap((c) => [...new Set([...COMMON, ...c.areas])].map((name) => ({ cityId: cityId[c.name], name }))), skipDuplicates: true });
 

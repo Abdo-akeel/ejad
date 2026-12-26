@@ -3,10 +3,10 @@ import { useRouter } from "next/navigation";
 import { useRef, useState, useTransition } from "react";
 import { submitRequest } from "@/app/actions/public";
 import { adminSaveRequest } from "@/app/actions/admin";
-import { CATEGORY, FURNISHED, hasDetail, LEASE, LEGAL, options, PURPOSE, RENT_PAYMENT, TYPE, TYPES_BY_CATEGORY } from "@/lib/labels";
+import { BUDGET_PERIOD, CATEGORY, FURNISHED, hasDetail, LEASE, LEGAL, options, PURPOSE, RENT_PAYMENT, TYPE, TYPE_HINT, type TypeKey, TYPES_BY_CATEGORY } from "@/lib/labels";
 import { normalizePhone, toLatinDigits } from "@/lib/format";
 import type { Refs } from "@/server/refs";
-import { Choice, CityOptions, CurrencyPick } from "./fields";
+import { Choice, CityOptions, CurrencyPick, defaultCity } from "./fields";
 import { Step } from "./motion";
 import { track } from "./pixel";
 import { Field, Num, Select } from "./ui";
@@ -21,6 +21,7 @@ export type RequestDraft = {
   areaId: string;
   altAreaIds: string[];
   budgetMax: string;
+  budgetPeriod: string;
   currency: string;
   sizeMin: string;
   sizeMax: string;
@@ -36,14 +37,15 @@ export type RequestDraft = {
   name: string;
   phone: string;
 };
-const EMPTY: RequestDraft = { purpose: "sale", category: "residential", type: "", altTypes: [], cityId: "", areaId: "", altAreaIds: [], budgetMax: "", currency: "LYD", sizeMin: "", sizeMax: "", floorMin: "", floorMax: "", furnished: "", rentPayment: "", leaseMonths: "", legalStatus: "", legalLevel: "preferred", amenities: {}, notes: "", name: "", phone: "" };
+const EMPTY: RequestDraft = { purpose: "sale", category: "residential", type: "", altTypes: [], cityId: "", areaId: "", altAreaIds: [], budgetMax: "", budgetPeriod: "monthly", currency: "LYD", sizeMin: "", sizeMax: "", floorMin: "", floorMax: "", furnished: "", rentPayment: "", leaseMonths: "", legalStatus: "", legalLevel: "preferred", amenities: {}, notes: "", name: "", phone: "" };
 const STEPS = ["ماذا تبحث؟ وأين؟", "الميزانية والمواصفات", "بيانات التواصل"];
 
-export function RequestForm({ refs, mode, id, initial }: { refs: Refs; mode: "public" | "admin"; id?: string; initial?: RequestDraft }) {
-  const [v, setV] = useState<RequestDraft>(initial ?? EMPTY);
+export function RequestForm({ refs, mode, id, initial, commission }: { refs: Refs; mode: "public" | "admin"; id?: string; initial?: RequestDraft; commission?: { sale: string; rent: string } }) {
+  const [v, setV] = useState<RequestDraft>(() => initial ?? { ...EMPTY, cityId: defaultCity(refs.cities) });
   const [step, setStep] = useState(0);
   const [error, setError] = useState("");
   const [code, setCode] = useState("");
+  const [link, setLink] = useState("");
   const [pending, start] = useTransition();
   const head = useRef<HTMLHeadingElement>(null);
   const router = useRouter();
@@ -84,6 +86,7 @@ export function RequestForm({ refs, mode, id, initial }: { refs: Refs; mode: "pu
           if (!r.ok) return setError(r.error);
           track("Lead", r.eventId);
           setCode(r.trackingCode);
+          setLink(r.link);
           window.scrollTo({ top: 0 });
         }
       } catch {
@@ -99,6 +102,12 @@ export function RequestForm({ refs, mode, id, initial }: { refs: Refs; mode: "pu
         <p>احتفظ برمز المتابعة. تدخل به مع آخر 4 أرقام من هاتفك لترى العروض التي نرسلها لك.</p>
         <p className="rounded-lg bg-warm py-4 text-center text-2xl font-bold text-olive">
           <Num>{code}</Num>
+        </p>
+        <p className="text-sm">
+          أو احفظ رابطك الخاص. يفتح طلبك مباشرة، فلا ترسله لأحد:
+          <bdi dir="ltr" className="mt-1 block break-all text-olive select-all">
+            {link}
+          </bdi>
         </p>
         <p className="text-muted">الخطوة التالية: نتصل بك لتأكيد التفاصيل ثم نبدأ البحث.</p>
         <a href="/track" className="btn btn-primary justify-self-start">
@@ -138,6 +147,7 @@ export function RequestForm({ refs, mode, id, initial }: { refs: Refs; mode: "pu
             <Choice legend="الغرض" name="purpose" options={options(PURPOSE)} value={v.purpose} onChange={(x) => set("purpose", x)} />
             <Choice legend="التصنيف" name="category" options={options(CATEGORY)} value={v.category} onChange={(x) => setV((o) => ({ ...o, category: x, type: "", altTypes: [] }))} />
             <Choice legend="نوع العقار" name="type" options={typeOptions} value={v.type} onChange={(x) => setV((o) => ({ ...o, type: x, altTypes: o.altTypes.filter((t) => t !== x) }))} />
+            {v.type && <p className="-mt-3 text-sm text-muted">{TYPE_HINT[v.type as TypeKey]}</p>}
             {v.type && (
               <fieldset>
                 <legend className="label">
@@ -162,7 +172,7 @@ export function RequestForm({ refs, mode, id, initial }: { refs: Refs; mode: "pu
             <div className="grid gap-4 sm:grid-cols-2">
               <Field label="المدينة">
                 <select className="field" value={v.cityId} onChange={(e) => setV((o) => ({ ...o, cityId: e.target.value, areaId: "", altAreaIds: [] }))}>
-                  <option value="">اختر المدينة</option>
+                  {refs.cities.length !== 1 && <option value="">اختر المدينة</option>}
                   <CityOptions cities={refs.cities} />
                 </select>
               </Field>
@@ -202,7 +212,8 @@ export function RequestForm({ refs, mode, id, initial }: { refs: Refs; mode: "pu
 
         {step === 1 && (
           <div className="grid gap-5">
-            <Field label={v.purpose === "rent" ? "أقصى إيجار شهري" : "أقصى ميزانية"}>
+            {v.purpose === "rent" && <Choice legend="ميزانية الإيجار" name="budgetPeriod" options={options(BUDGET_PERIOD)} value={v.budgetPeriod} onChange={(x) => set("budgetPeriod", x)} />}
+            <Field label={v.purpose === "rent" ? (v.budgetPeriod === "annual" ? "أقصى إيجار سنوي" : "أقصى إيجار شهري") : "أقصى ميزانية"}>
               <span className="flex gap-2">
                 <input inputMode="decimal" dir="ltr" className="field text-end" {...text("budgetMax")} />
                 <CurrencyPick currencies={refs.currencies} value={v.currency} onChange={(x) => set("currency", x)} />
@@ -286,6 +297,11 @@ export function RequestForm({ refs, mode, id, initial }: { refs: Refs; mode: "pu
             <Field label="ملاحظات (اختياري)">
               <textarea rows={4} maxLength={1000} className="field" {...text("notes")} />
             </Field>
+            {commission && (
+              <p className="rounded-lg bg-warm px-3 py-2 text-sm">
+                <b>عمولة إيجاد:</b> {v.purpose === "rent" ? commission.rent : commission.sale}
+              </p>
+            )}
             {mode === "public" && <p className="text-sm text-muted">لا نعرض اسمك أو رقمك على المكاتب العقارية. يستخدمهما فريق إيجاد للتواصل معك بشأن هذا الطلب.</p>}
           </div>
         )}

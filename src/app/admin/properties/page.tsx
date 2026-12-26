@@ -4,7 +4,8 @@ import { Photo, propertyTitle } from "@/components/property-view";
 import { Badge, Empty, Num, PageHead, Select } from "@/components/ui";
 import { requireRole } from "@/server/auth";
 import { db, type Prisma } from "@/server/db";
-import { staleWhere } from "@/server/sla";
+import { getSetting } from "@/server/settings";
+import { isStale, staleWhere } from "@/server/sla";
 import { ago, money, num } from "@/lib/format";
 import { options, PROPERTY_STATUS, PURPOSE_OFFER, TYPE } from "@/lib/labels";
 import type { PropertyStatus, PropertyType, Purpose } from "@/generated/prisma/enums";
@@ -22,16 +23,18 @@ export default async function Properties({ searchParams }: { searchParams: Promi
     ...(one(q, "stale") && (await staleWhere())),
     ...(text && { OR: [{ code: { contains: text.toUpperCase() } }, { office: { name: { contains: text, mode: "insensitive" } } }, { area: { name: { contains: text } } }, { city: { name: { contains: text } } }] }),
   };
-  const [rows, total, regions] = await Promise.all([
+  const [rows, total, regions, staleCount, sla] = await Promise.all([
     db.property.findMany({
       where,
       orderBy: { createdAt: "desc" },
       skip: (page - 1) * PAGE,
       take: PAGE,
-      select: { id: true, code: true, purpose: true, type: true, price: true, currency: true, size: true, status: true, reviewedAt: true, lastConfirmedAt: true, city: { select: { name: true } }, area: { select: { name: true } }, office: { select: { name: true } }, images: { select: { id: true }, take: 1, orderBy: { sort: "asc" } }, _count: { select: { items: true } } },
+      select: { id: true, code: true, purpose: true, type: true, price: true, currency: true, size: true, status: true, reviewedAt: true, lastAvailabilityConfirmedAt: true, city: { select: { name: true } }, area: { select: { name: true } }, office: { select: { name: true } }, images: { select: { id: true }, take: 1, orderBy: { sort: "asc" } }, _count: { select: { items: true } } },
     }),
     db.property.count({ where }),
-    db.region.findMany({ orderBy: { sort: "asc" } }),
+    db.region.findMany({ where: { cities: { some: { active: true } } }, orderBy: { sort: "asc" } }),
+    staleWhere().then((where) => db.property.count({ where })),
+    getSetting("sla"),
   ]);
   return (
     <>
@@ -40,11 +43,19 @@ export default async function Properties({ searchParams }: { searchParams: Promi
           عقار جديد
         </Link>
       </PageHead>
+      {staleCount > 0 && (
+        <p className="mb-4 rounded-lg bg-alert-soft px-3 py-2 text-sm text-alert">
+          <Num>{staleCount}</Num> عقار لم يُؤكد توفره منذ أكثر من <Num>{sla.confirmDays}</Num> يوماً.{" "}
+          <Link href={one(q, "stale") ? "/admin/properties" : "/admin/properties?stale=1"} className="underline underline-offset-4">
+            {one(q, "stale") ? "عرض كل العقارات" : "عرضها فقط"}
+          </Link>
+        </p>
+      )}
       <form className="mb-5 flex flex-wrap gap-2">
         <input type="search" name="q" defaultValue={text} placeholder="كود أو مكتب أو حي" aria-label="بحث" className="field w-full! sm:w-52!" />
         <Select name="purpose" aria-label="الغرض" defaultValue={purpose} empty="بيع وإيجار" options={options(PURPOSE_OFFER)} className="w-auto!" />
         <Select name="type" aria-label="النوع" defaultValue={type} empty="كل الأنواع" options={options(TYPE)} className="w-auto!" />
-        <Select name="region" aria-label="المنطقة" defaultValue={region} empty="كل ليبيا" options={regions.map((r) => ({ value: r.id, label: r.name }))} className="w-auto!" />
+        {regions.length > 1 && <Select name="region" aria-label="المنطقة" defaultValue={region} empty="كل ليبيا" options={regions.map((r) => ({ value: r.id, label: r.name }))} className="w-auto!" />}
         <Select name="status" aria-label="الحالة" defaultValue={status} empty="كل الحالات" options={options(PROPERTY_STATUS)} className="w-auto!" />
         <button className="btn btn-ghost">بحث</button>
       </form>
@@ -73,8 +84,9 @@ export default async function Properties({ searchParams }: { searchParams: Promi
                     {!p.reviewedAt && <Badge tone="alert">يحتاج مراجعة</Badge>}
                     <Badge tone={p.status === "public" ? "olive" : p.status === "internal_matching" ? "sand" : "plain"}>{PROPERTY_STATUS[p.status]}</Badge>
                     <span className="text-sm text-muted">
-                      أُرسل <Num>{p._count.items}</Num>، أُكّد {ago(p.lastConfirmedAt)}
+                      أُرسل <Num>{p._count.items}</Num>
                     </span>
+                    {isStale(p, sla.confirmDays) ? <Badge tone="alert">أكّد التوفر: آخر تأكيد {ago(p.lastAvailabilityConfirmedAt)}</Badge> : <span className="text-sm text-muted">أُكّد {ago(p.lastAvailabilityConfirmedAt)}</span>}
                   </span>
                 </span>
               </Link>

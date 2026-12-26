@@ -6,7 +6,7 @@ import { requireRole } from "@/server/auth";
 import { db } from "@/server/db";
 import { overdue } from "@/server/sla";
 import { ago, fmtDateTime } from "@/lib/format";
-import { PURPOSE, RESPONSE, TYPE, wantedLabel } from "@/lib/labels";
+import { PURPOSE, RESPONSE, TYPE, VIEWING, wantedLabel } from "@/lib/labels";
 
 export default async function AdminHome() {
   const s = await requireRole("admin");
@@ -16,7 +16,7 @@ export default async function AdminHome() {
     db.buyerRequest.count({ where: { status: { notIn: ["won", "lost"] } } }),
     db.buyerRequest.findMany({ where: { status: "new" }, orderBy: { createdAt: "asc" }, take: 6, select: { id: true, trackingCode: true, purpose: true, type: true, altTypes: true, category: true, createdAt: true, buyer: { select: { name: true } }, city: { select: { name: true } } } }),
     db.property.findMany({ where: { reviewedAt: null, status: "internal_matching" }, orderBy: { createdAt: "asc" }, take: 6, select: { id: true, code: true, type: true, createdAt: true, office: { select: { name: true } } } }),
-    db.viewing.findMany({ where: { OR: [{ status: "requested" }, { status: "confirmed", scheduledAt: { gte: new Date(now.getTime() - 6 * 3600e3) } }] }, orderBy: [{ scheduledAt: { sort: "asc", nulls: "first" } }], take: 6, select: { id: true, status: true, scheduledAt: true, property: { select: { code: true } }, request: { select: { buyer: { select: { name: true } } } } } }),
+    db.viewing.findMany({ where: { OR: [{ status: { in: ["requested", "awaiting_owner_approval"] } }, { status: "confirmed", scheduledAt: { gte: new Date(now.getTime() - 6 * 3600e3) } }] }, orderBy: [{ scheduledAt: { sort: "asc", nulls: "first" } }], take: 6, select: { id: true, status: true, scheduledAt: true, property: { select: { code: true } }, request: { select: { buyer: { select: { name: true } } } } } }),
     db.dispatchItem.findMany({ where: { respondedAt: { not: null } }, orderBy: { respondedAt: "desc" }, take: 6, select: { id: true, response: true, respondedAt: true, requestId: true, property: { select: { code: true } }, request: { select: { buyer: { select: { name: true } } } } } }),
   ]);
   return (
@@ -70,7 +70,7 @@ export default async function AdminHome() {
         </Panel>
         <Panel title="معاينات قادمة" href="/admin/viewings" empty="لا معاينات قادمة.">
           {viewings.map((v) => (
-            <Row key={v.id} href="/admin/viewings" main={v.request.buyer.name} sub={<Num>{v.property.code}</Num>} end={v.status === "requested" ? <Badge tone="alert">حدد الموعد</Badge> : fmtDateTime(v.scheduledAt!)} />
+            <Row key={v.id} href="/admin/viewings" main={v.request.buyer.name} sub={<Num>{v.property.code}</Num>} end={v.status === "requested" ? <Badge tone="alert">حدد الموعد</Badge> : v.status === "awaiting_owner_approval" ? <Badge tone="alert">{VIEWING.awaiting_owner_approval}</Badge> : fmtDateTime(v.scheduledAt!)} />
           ))}
         </Panel>
         <Panel title="آخر ردود العملاء" href="/admin/requests" empty="لا ردود بعد.">

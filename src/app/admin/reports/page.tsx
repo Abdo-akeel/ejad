@@ -3,7 +3,7 @@ import { one, type Query } from "@/components/pager";
 import { Card, Empty, Field, Num, PageHead, Scroll } from "@/components/ui";
 import { requireRole } from "@/server/auth";
 import { reports } from "@/server/reports";
-import { fmtDate, money, tripoliToday } from "@/lib/format";
+import { currencyUnit, fmtDate, money, tripoliToday } from "@/lib/format";
 
 const valid = (s: string) => /^\d{4}-\d{2}-\d{2}$/.test(s) && !Number.isNaN(Date.parse(s));
 export default async function Reports({ searchParams }: { searchParams: Promise<Query> }) {
@@ -37,10 +37,12 @@ export default async function Reports({ searchParams }: { searchParams: Promise<
               <Num>{first ? Math.round((r.funnel[4].value / first) * 100) : 0}%</Num> من الطلبات انتهت بصفقة. ردود إيجابية على <Num>{r.responses.positive}</Num> من <Num>{r.responses.sent}</Num> عرض، ورفض <Num>{r.responses.rejected}</Num>. المعاينات: <Num>{r.viewings}</Num>.
             </p>
           </Card>
-          <Card title="الطلبات والعروض حسب مناطق ليبيا">
-            <Bars label="الطلبات والعروض حسب المنطقة" data={r.byRegion} series={["طلبات", "عروض"]} />
-          </Card>
-          {r.byCity.length > 0 && (
+          {r.byRegion.length > 1 && (
+            <Card title="الطلبات والعروض حسب مناطق ليبيا">
+              <Bars label="الطلبات والعروض حسب المنطقة" data={r.byRegion} series={["طلبات", "عروض"]} />
+            </Card>
+          )}
+          {r.byCity.length > 1 && (
             <Card title="أكثر المدن طلباً">
               <Bars label="الطلبات والعروض حسب المدينة" data={r.byCity} series={["طلبات", "عروض"]} />
             </Card>
@@ -58,7 +60,7 @@ export default async function Reports({ searchParams }: { searchParams: Promise<
           )}
           {r.months.length > 0 && (
             <Card title="الإيرادات والمصروفات شهرياً (د.ل)">
-              <Bars label="الإيرادات والمصروفات" data={r.months.map(({ name, إيرادات, مصروفات }) => ({ name, إيرادات, مصروفات }))} series={["إيرادات", "مصروفات"]} />
+              <Bars label="الإيرادات والمصروفات" data={r.months.map(({ name, إيرادات, مصروفات }) => ({ name, إيرادات, مصروفات }))} series={["إيرادات", "مصروفات"]} unit="د.ل" />
               <h3 className="mt-4 mb-2">الربحية حسب العملة</h3>
               <Scroll>
                 <table className="table">
@@ -67,14 +69,14 @@ export default async function Reports({ searchParams }: { searchParams: Promise<
                       <th>العملة</th>
                       <th>إيرادات</th>
                       <th>مصروفات</th>
-                      <th>الصافي بالدينار</th>
+                      <th>الصافي (د.ل)</th>
                     </tr>
                   </thead>
                   <tbody>
                     {r.currencies.map((c) => (
                       <tr key={c.currency}>
                         <td>
-                          <Num>{c.currency}</Num>
+                          {currencyUnit(c.currency)}
                         </td>
                         <td>{money(c.revenue, c.currency)}</td>
                         <td>{money(c.expense, c.currency)}</td>

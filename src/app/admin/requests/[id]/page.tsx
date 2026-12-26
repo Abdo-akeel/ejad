@@ -1,19 +1,23 @@
 import { FileText, Pencil } from "lucide-react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { addInvoice, changeStatus, rebuildPdf, saveNotes, sendBatchWhatsapp, sendReceivedWhatsapp } from "@/app/actions/admin";
+import { addInvoice, changeStatus, rebuildPdf, saveNotes, sendBatchWhatsapp, sendReceivedWhatsapp, setSeriousness } from "@/app/actions/admin";
 import { Money } from "@/components/fields";
 import { ActionForm } from "@/components/form";
 import { MatchPanel, type MatchRow } from "@/components/match-panel";
 import { Drawer } from "@/components/motion";
 import { propertyTitle } from "@/components/property-view";
-import { Back, Badge, Card, Field, Num, PageHead, Specs } from "@/components/ui";
+import { Back, Badge, Card, Field, Num, PageHead, Select, Specs } from "@/components/ui";
 import { requireRole } from "@/server/auth";
 import { adminRequest, matchesFor } from "@/server/dto";
 import { refs } from "@/server/refs";
 import { nextStatuses } from "@/server/requests";
+import { db } from "@/server/db";
+import { getSetting } from "@/server/settings";
+import { isStale } from "@/server/sla";
+import { waReady } from "@/server/whatsapp";
 import { ago, fmtDate, fmtDateTime, money } from "@/lib/format";
-import { CATEGORY, INVOICE_STATUS, INVOICE_TYPE, LEGAL, PURPOSE, rentRows, REQUEST_STATUS, RESPONSE, SOURCE, TYPE, VIEWING, WA_STATUS, wantedLabel } from "@/lib/labels";
+import { budgetText, CATEGORY, INVOICE_STATUS, INVOICE_TYPE, LEGAL, options, PURPOSE, RENT_MONTHS, RENT_PAYER, rentRows, REQUEST_STATUS, RESPONSE, SERIOUSNESS_HINT, SOURCE, TYPE, VIEWING, WA_STATUS, wantedLabel } from "@/lib/labels";
 
 const GO = { searching: "بدء البحث", offers_sent: "أُرسلت عروض", viewing: "نقل إلى المعاينة", negotiating: "نقل إلى التفاوض", won: "تمت الصفقة", new: "", lost: "" } as const;
 const MATCHABLE = ["searching", "offers_sent", "viewing", "negotiating"];
@@ -21,7 +25,7 @@ const MATCHABLE = ["searching", "offers_sent", "viewing", "negotiating"];
 export default async function RequestDetails({ params }: { params: Promise<{ id: string }> }) {
   await requireRole("admin");
   const { id } = await params;
-  const [r, { currencies }] = await Promise.all([adminRequest(id), refs()]);
+  const [r, { currencies }, commission, { confirmDays }, waApi, offices] = await Promise.all([adminRequest(id), refs(), getSetting("commission"), getSetting("sla"), waReady(), db.office.findMany({ where: { active: true }, orderBy: { name: "asc" }, select: { id: true, name: true } })]);
   if (!r) notFound();
   const closed = r.status === "won" || r.status === "lost";
   const complete = !!(r.type && r.cityId && r.budgetMax);
@@ -37,7 +41,8 @@ export default async function RequestDetails({ params }: { params: Promise<{ id:
           price: money(m.property.price, m.property.currency),
           office: m.property.office,
           reviewed: m.property.reviewed,
-          confirmed: ago(m.property.lastConfirmedAt),
+          confirmed: ago(m.property.lastAvailabilityConfirmedAt),
+          stale: isStale(m.property, confirmDays),
           score: m.result.score,
           eligible: m.result.eligible,
           blockers: m.result.blockers,
@@ -84,7 +89,7 @@ export default async function RequestDetails({ params }: { params: Promise<{ id:
                 ["التصنيف", CATEGORY[r.category]],
                 ["المكان", [r.city?.name, r.area?.name].filter(Boolean).join("، ") || "ناقص"],
                 ["أحياء بديلة", r.altAreas.map((a) => a.area.name).join("، ") || "لا يوجد"],
-                ["الميزانية", r.budgetMax ? `حتى ${money(String(r.budgetMax), r.currency)}` : "ناقصة"],
+                ["الميزانية", r.budgetMax ? `حتى ${budgetText(r)}` : "ناقصة"],
                 ["المساحة م²", range(r.sizeMin, r.sizeMax)],
                 ["الطابق", range(r.floorMin, r.floorMax)],
                 ...rentRows(r, "مدة العقد"),
@@ -139,7 +144,7 @@ export default async function RequestDetails({ params }: { params: Promise<{ id:
                         <FileText size={15} /> ملف PDF
                       </a>
                     )}
-                    <ActionForm action={sendBatchWhatsapp.bind(null, b.id)} submit="إبلاغ العميل بواتساب" pendingText="جارٍ الإرسال…" small className="grid gap-2" />
+                    <ActionForm action={sendBatchWhatsapp.bind(null, b.id)} submit="إبلاغ العميل بواتساب" pendingText="جارٍ الإرسال…" small whatsapp={!waApi} className="grid gap-2" />
                     <ActionForm action={rebuildPdf.bind(null, b.id)} submit={b.pdfPath ? "إعادة توليد الملف" : "توليد ملف PDF"} pendingText="جارٍ التوليد…" tone="btn-ghost" small className="grid gap-2" />
                   </div>
                 </li>
@@ -149,6 +154,11 @@ export default async function RequestDetails({ params }: { params: Promise<{ id:
         </div>
 
         <div className="grid min-w-0 gap-5">
+          <Card title="جدية الطلب">
+            <ActionForm action={setSeriousness.bind(null, id)} submit="حفظ التصنيف" tone="btn-ghost" small reset={false}>
+              <Select key={r.seriousness} name="seriousness" aria-label="جدية الطلب" empty="بلا تصنيف" options={options(SERIOUSNESS_HINT)} defaultValue={r.seriousness ?? ""} />
+            </ActionForm>
+          </Card>
           <Card title="الخطوة التالية">
             <div className="grid gap-3">
               {next.filter((s) => s !== "lost").map((s) => (
@@ -164,7 +174,7 @@ export default async function RequestDetails({ params }: { params: Promise<{ id:
                 </Drawer>
               )}
               {r.lostReason && <p className="text-sm">سبب الإغلاق: {r.lostReason}</p>}
-              {r.status === "new" && <ActionForm action={sendReceivedWhatsapp.bind(null, id)} submit="تأكيد الاستلام بواتساب" pendingText="جارٍ الإرسال…" tone="btn-ghost" className="grid gap-2" />}
+              {r.status === "new" && <ActionForm action={sendReceivedWhatsapp.bind(null, id)} submit="تأكيد الاستلام بواتساب" pendingText="جارٍ الإرسال…" tone="btn-ghost" whatsapp={!waApi} className="grid gap-2" />}
             </div>
           </Card>
 
@@ -201,20 +211,40 @@ export default async function RequestDetails({ params }: { params: Promise<{ id:
               {r.invoices.map((i) => (
                 <li key={i.id}>
                   <Num>#{i.number}</Num> {INVOICE_TYPE[i.type]}: {money(String(i.amount), i.currency)}، {INVOICE_STATUS[i.status]}
+                  {i.status === "partial" && `، المتبقي ${money(String(i.amount.sub(i.paid)), i.currency)}`}
                 </li>
               ))}
             </ul>
             <div className="flex flex-wrap gap-2">
               <Drawer trigger="رسوم بحث" title="فاتورة رسوم بحث">
                 <ActionForm action={addInvoice.bind(null, id, "search_fee")} submit="إصدار الفاتورة" pendingText="جارٍ الإصدار…">
-                  <Money label="المبلغ" name="amount" currencies={currencies} hint="تُسجل أمانة للعميل حتى تُخصم أو تُعاد أو تُثبّت إيراداً." />
+                  <Money label="المبلغ" name="amount" currencies={currencies} hint="تُسجل في «أمانات العملاء» ولا تدخل الأرباح قبل تسويتها." />
+                  <Field label="مصيرها حسب الاتفاق">
+                    <Select name="plan" options={[{ value: "deduct", label: "تُخصم آلياً عند إصدار فاتورة العمولة" }, { value: "revenue", label: "لا تُخصم، وتُسوّى يدوياً إيراداً أو تُعاد" }]} />
+                  </Field>
+                  <label className="flex cursor-pointer items-start gap-3">
+                    <input type="checkbox" name="agreement" required className="mt-1 size-5 shrink-0 accent-olive" />
+                    <span>لدينا اتفاق مكتوب مع العميل على هذه الرسوم.</span>
+                  </label>
                 </ActionForm>
               </Drawer>
               <Drawer trigger="عمولة" title="فاتورة عمولة">
                 <ActionForm action={addInvoice.bind(null, id, "commission")} submit="إصدار الفاتورة" pendingText="جارٍ الإصدار…">
-                  <Money label="قيمة الصفقة" name="dealAmount" currencies={currencies} />
-                  <Field label="نسبة العمولة %" hint="بين 1 و3.">
-                    <input name="pct" required inputMode="decimal" dir="ltr" defaultValue="2" className="field text-end" />
+                  <Money label={r.purpose === "rent" ? "الإيجار الشهري المتفق عليه" : "قيمة الصفقة"} name="dealAmount" currencies={currencies} />
+                  {r.purpose === "rent" ? (
+                    <Field label="العمولة" hint={`الدافع حسب الإعدادات: ${RENT_PAYER[commission.rentPayer]}.`}>
+                      <Select name="months" required options={options(RENT_MONTHS)} defaultValue={commission.rentMonths} />
+                    </Field>
+                  ) : (
+                    <Field label="نسبة العمولة %" hint="من الإعدادات. تُقبل بين 1 و3.">
+                      <input name="pct" required inputMode="decimal" dir="ltr" defaultValue={commission.salePct} className="field text-end" />
+                    </Field>
+                  )}
+                  <Field label="المكتب الشريك" hint="إن كان له نصيب من العمولة.">
+                    <Select name="partnerOfficeId" empty="بلا مكتب شريك" options={offices.map((o) => ({ value: o.id, label: o.name }))} />
+                  </Field>
+                  <Field label="حصة المكتب من العمولة" hint="مبلغ بعملة الصفقة، يُخصم قبل حساب الصافي.">
+                    <input name="partnerShare" inputMode="decimal" dir="ltr" className="field text-end" />
                   </Field>
                 </ActionForm>
               </Drawer>

@@ -11,18 +11,19 @@ import { createRequest, requestSchema, setStatus, updateRequest } from "@/server
 import { dispatch } from "@/server/dispatch";
 import { generateBatchPdf } from "@/server/pdf";
 import { sendTemplate } from "@/server/whatsapp";
-import { DEFAULTS, encryptSetting, setSetting } from "@/server/settings";
+import { DEFAULTS, encryptSetting, feature, type Features, setSetting } from "@/server/settings";
 import { runSlaCheck } from "@/server/sla";
 import { assertArea } from "@/server/properties";
 import * as acc from "@/server/accounting";
-import { fmtDateTime, normalizePhone } from "@/lib/format";
+import { fmtDateTime, money, normalizePhone, toLatinDigits, tripoliToday } from "@/lib/format";
+import { RENT_MONTHS, RENT_PAYER, type RentPayer, SERIOUSNESS } from "@/lib/labels";
 import type { Result } from "@/lib/result";
-import type { PropertyStatus, RequestStatus } from "@/generated/prisma/enums";
+import type { PropertyStatus, RequestSeriousness, RequestStatus } from "@/generated/prisma/enums";
 
 const admin = () => requireRole("admin");
 type WaOut = Awaited<ReturnType<typeof sendTemplate>>;
 const waResult = (r: WaOut, done: string): Result =>
-  r.sent ? { ok: true, message: done } : { ok: true, message: r.error ? `لم تُرسل آلياً: ${r.error}\nأرسلها يدوياً:` : "الإرسال الآلي غير مفعّل. أرسلها يدوياً:", link: r.link };
+  r.sent ? { ok: true, message: done } : { ok: true, message: r.error ? `لم تُرسل آلياً: ${r.error}\nأرسلها يدوياً:` : "سُجّلت الرسالة. إن لم يفتح واتساب فافتحه من هنا:", link: r.link };
 
 // ───── الطلبات ─────
 export async function adminSaveRequest(id: string | null, input: unknown) {
@@ -50,6 +51,16 @@ export async function saveNotes(id: string, fd: FormData): Promise<Result> {
     return { ok: true, message: "حُفظت الملاحظات." };
   });
 }
+export async function setSeriousness(id: string, fd: FormData): Promise<Result> {
+  const s = await admin();
+  return guard(async () => {
+    const v = str(fd, "seriousness");
+    if (v && !(v in SERIOUSNESS)) throw new UserError("تصنيف غير معروف.");
+    await db.buyerRequest.update({ where: { id }, data: { seriousness: (v || null) as RequestSeriousness | null } });
+    await audit(s.userId, "request.seriousness", "buyer_request", id, { to: v || null });
+    return { ok: true, message: "حُفظ التصنيف." };
+  });
+}
 export async function sendOffers(requestId: string, propertyIds: string[], note: string, allowRepeat: boolean) {
   const s = await admin();
   return guard(async () => {
@@ -68,7 +79,7 @@ export async function sendBatchWhatsapp(batchId: string): Promise<Result> {
   await admin();
   return guard(async () => {
     const b = await db.dispatchBatch.findUniqueOrThrow({ where: { id: batchId }, include: { request: { include: { buyer: true } }, _count: { select: { items: true } } } });
-    const r = await sendTemplate("ejad_offers_ready", b.request.buyer.phone, [b.request.buyer.name, String(b._count.items), b.request.trackingCode], { requestId: b.requestId, pdfPath: b.pdfPath });
+    const r = await sendTemplate("ejad_offers_ready", b.request.buyer.phone, [b.request.buyer.name, String(b._count.items), b.request.trackingCode, b.request.trackingToken], { requestId: b.requestId, pdfPath: b.pdfPath });
     return waResult(r, "أُرسلت الرسالة مع ملف العروض.");
   });
 }
@@ -76,17 +87,38 @@ export async function sendReceivedWhatsapp(requestId: string): Promise<Result> {
   await admin();
   return guard(async () => {
     const r = await db.buyerRequest.findUniqueOrThrow({ where: { id: requestId }, include: { buyer: true } });
-    return waResult(await sendTemplate("ejad_request_received", r.buyer.phone, [r.buyer.name, r.trackingCode], { requestId }), "أُرسل تأكيد الاستلام.");
+    return waResult(await sendTemplate("ejad_request_received", r.buyer.phone, [r.buyer.name, r.trackingCode, r.trackingToken], { requestId }), "أُرسل تأكيد الاستلام.");
   });
 }
 
 // ───── المعاينات ─────
-export async function confirmViewing(id: string, fd: FormData): Promise<Result> {
+/** الموعد المقترح يمر بموافقة المالك أو المكتب قبل تأكيده للعميل، وكذلك أي تغيير لموعد مؤكد */
+export async function proposeViewing(id: string, fd: FormData): Promise<Result> {
   const s = await admin();
   return guard(async () => {
     const at = new Date(`${str(fd, "at")}:00+02:00`);
     if (Number.isNaN(at.getTime()) || at < new Date()) throw new UserError("اختر موعداً قادماً.");
-    const v = await db.viewing.update({ where: { id, status: { in: ["requested", "confirmed"] } }, data: { status: "confirmed", scheduledAt: at, note: str(fd, "note") || null }, include: { request: { include: { buyer: true } }, property: { select: { code: true } } } });
+    const r = await db.viewing.updateMany({ where: { id, status: { in: ["requested", "awaiting_owner_approval", "confirmed"] } }, data: { status: "awaiting_owner_approval", scheduledAt: at, note: str(fd, "note") || null } });
+    if (!r.count) throw new UserError("هذه المعاينة أُغلقت.");
+    await audit(s.userId, "viewing.propose", "viewing", id, { at: at.toISOString() });
+    return { ok: true, message: "حُفظ الموعد بانتظار موافقة المالك أو المكتب." };
+  });
+}
+export async function askOfficeApproval(id: string): Promise<Result> {
+  await admin();
+  return guard(async () => {
+    const v = await db.viewing.findUniqueOrThrow({ where: { id }, include: { property: { include: { office: true } } } });
+    if (!v.property.office || !v.scheduledAt || v.status !== "awaiting_owner_approval") throw new UserError("حدد موعداً لعقار تابع لمكتب أولاً.");
+    return waResult(await sendTemplate("ejad_office_approval", v.property.office.phone, [v.property.office.name, v.property.code, fmtDateTime(v.scheduledAt)]), "أُرسل طلب الموافقة إلى المكتب.");
+  });
+}
+export async function confirmViewing(id: string): Promise<Result> {
+  const s = await admin();
+  return guard(async () => {
+    const r = await db.viewing.updateMany({ where: { id, status: "awaiting_owner_approval", scheduledAt: { gt: new Date() } }, data: { status: "confirmed" } });
+    if (!r.count) throw new UserError("يلزم موعد قادم بانتظار موافقة المالك أولاً.");
+    const v = await db.viewing.findUniqueOrThrow({ where: { id }, include: { request: { include: { buyer: true } }, property: { select: { code: true } } } });
+    const at = v.scheduledAt!;
     await audit(s.userId, "viewing.confirm", "viewing", id, { at: at.toISOString() });
     return waResult(await sendTemplate("ejad_viewing_confirmed", v.request.buyer.phone, [v.request.buyer.name, v.property.code, fmtDateTime(at)], { requestId: v.requestId }), "تأكد الموعد وأُبلغ العميل.");
   });
@@ -133,7 +165,7 @@ export async function reviewProperty(id: string): Promise<Result> {
 export async function confirmProperty(id: string): Promise<Result> {
   const s = await admin();
   return guard(async () => {
-    await db.property.update({ where: { id }, data: { lastConfirmedAt: new Date() } });
+    await db.property.update({ where: { id }, data: { lastAvailabilityConfirmedAt: new Date() } });
     await audit(s.userId, "property.confirm", "property", id);
     return { ok: true, message: "سُجّل أنه ما زال متاحاً." };
   });
@@ -167,15 +199,32 @@ export async function createOffice(fd: FormData): Promise<Result> {
     const areaIds = fd.getAll("areaIds").map(String);
     if (!name || !contactName) throw new UserError("اكتب اسم المكتب والمسؤول.");
     if (!phone) throw new UserError("رقم الهاتف غير صحيح.");
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new UserError("البريد غير صحيح.");
     if (!areaIds.length) throw new UserError("اختر منطقة عمل واحدة على الأقل.");
     await assertArea(cityId, areaIds);
-    if (await db.user.findUnique({ where: { email } })) throw new UserError("البريد مستخدم في حساب آخر.");
-    const password = randomBytes(9).toString("base64url");
-    const passwordHash = await hashPassword(password);
-    const o = await db.office.create({ data: { name, contactName, phone, cityId, areas: { create: areaIds.map((areaId) => ({ areaId })) }, users: { create: { email, name: contactName, role: "partner", passwordHash } } } });
+    // بلا بوابة مفعّلة يُسجل المكتب فقط، ويُنشأ حساب دخوله بعد تفعيلها
+    const portal = await feature("partnerPortal");
+    const login = portal ? await newLogin(email, contactName) : null;
+    const o = await db.office.create({ data: { name, contactName, phone, cityId, areas: { create: areaIds.map((areaId) => ({ areaId })) }, ...(login && { users: { create: login.user } }) } });
     await audit(s.userId, "office.create", "office", o.id);
-    return { ok: true, message: `أُنشئ الحساب. كلمة المرور تظهر الآن فقط:\n${password}` };
+    return { ok: true, message: login ? `أُنشئ الحساب. كلمة المرور تظهر الآن فقط:\n${login.password}` : "أُضيف المكتب. أدخل عقاراته من صفحة العقارات." };
+  });
+}
+async function newLogin(email: string, name: string) {
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new UserError("البريد غير صحيح.");
+  if (await db.user.findUnique({ where: { email } })) throw new UserError("البريد مستخدم في حساب آخر.");
+  const password = randomBytes(9).toString("base64url");
+  return { password, user: { email, name, role: "partner" as const, passwordHash: await hashPassword(password) } };
+}
+/** لمكتب أُضيف والبوابة معطلة */
+export async function createOfficeLogin(id: string, fd: FormData): Promise<Result> {
+  const s = await admin();
+  return guard(async () => {
+    const o = await db.office.findUniqueOrThrow({ where: { id }, include: { users: { select: { id: true } } } });
+    if (o.users.length) throw new UserError("لهذا المكتب حساب دخول.");
+    const login = await newLogin(str(fd, "email").toLowerCase(), o.contactName);
+    await db.user.create({ data: { ...login.user, officeId: id } });
+    await audit(s.userId, "office.login_create", "office", id);
+    return { ok: true, message: `أُنشئ الحساب. كلمة المرور تظهر الآن فقط:\n${login.password}` };
   });
 }
 export async function toggleOffice(id: string): Promise<Result> {
@@ -219,8 +268,24 @@ export async function addInvoice(requestId: string, type: "search_fee" | "commis
   const s = await admin();
   return guard(async () => {
     const currency = str(fd, "currency");
-    const i = await acc.issueInvoice(s.userId, type === "commission" ? { type, requestId, currency, dealAmount: str(fd, "dealAmount"), pct: str(fd, "pct") } : { type: "search_fee", requestId, currency, amount: str(fd, "amount") });
-    return { ok: true, message: `صدرت الفاتورة رقم ${i.number} بمبلغ ${i.amount} ${i.currency}.` };
+    if (type !== "commission") {
+      if (!fd.get("agreement")) throw new UserError("رسوم البحث للطلبات ذات الاتفاق المكتوب فقط. أكّد وجود الاتفاق أولاً.");
+      const i = await acc.issueInvoice(s.userId, { type: "search_fee", requestId, currency, amount: str(fd, "amount"), deductFromCommission: str(fd, "plan") !== "revenue" });
+      await audit(s.userId, "search_fee.written_agreement", "invoice", i.id);
+      return { ok: true, message: `صدرت الفاتورة رقم ${i.number} بمبلغ ${money(String(i.amount), i.currency)}.` };
+    }
+    const i = await acc.issueInvoice(s.userId, { type, requestId, currency, dealAmount: str(fd, "dealAmount"), pct: str(fd, "pct"), months: str(fd, "months"), partnerShare: str(fd, "partnerShare"), partnerOfficeId: str(fd, "partnerOfficeId") });
+    const held = await db.invoice.count({ where: { requestId, type: "search_fee", feeState: "held", deductFromCommission: true, status: { not: "void" } } });
+    return {
+      ok: true,
+      message: [
+        `صدرت الفاتورة رقم ${i.number} بمبلغ ${money(String(i.amount), i.currency)}.`,
+        i.paid.gt(0) && `خُصمت أمانة العميل ${money(String(i.paid), i.currency)}، والمتبقي ${money(String(i.amount.sub(i.paid)), i.currency)}.`,
+        held > 0 && "بقيت رسوم بحث لم تُخصم، لأنها غير محصّلة كاملة أو بعملة أخرى أو أكبر من العمولة. سوّها من صفحة الفواتير.",
+      ]
+        .filter(Boolean)
+        .join("\n"),
+    };
   });
 }
 export async function payInvoice(invoiceId: string, fd: FormData): Promise<Result> {
@@ -271,11 +336,12 @@ export async function toggleAccount(id: string): Promise<Result> {
     return { ok: true };
   });
 }
-export async function runSettlement(periodEnd: string): Promise<Result> {
+export async function runSettlement(periodEnd: string, fd: FormData): Promise<Result> {
   const s = await admin();
   return guard(async () => {
-    await acc.settle(s.userId, periodEnd);
-    return { ok: true, message: "وُزّع الصافي وأُقفلت الفترة." };
+    const closing = await feature("periodClosing");
+    const r = await acc.settle(s.userId, closing ? periodEnd : tripoliToday(), str(fd, "amount"));
+    return { ok: true, message: `${r.distributedBase.lt(0) ? "حُمّلت الخسارة على الشريكين" : `وُزّع ${money(String(r.distributedBase))}`}${closing ? " وأُقفلت الفترة" : ""}.` };
   });
 }
 
@@ -355,6 +421,33 @@ export async function saveNumbers(key: "sla" | "matching", fd: FormData): Promis
     await setSetting(key === "sla" ? "sla" : "matching", out);
     await audit(s.userId, `settings.${key}`, "setting", key, out);
     return { ok: true, message: "حُفظت الإعدادات." };
+  });
+}
+export async function saveFeatures(fd: FormData): Promise<Result> {
+  const s = await admin();
+  return guard(async () => {
+    const out = Object.fromEntries(Object.keys(DEFAULTS.features).map((k) => [k, fd.get(k) === "on"])) as Features;
+    await setSetting("features", out);
+    await audit(s.userId, "settings.features", "setting", "features", out);
+    return { ok: true, message: "حُفظت الميزات." };
+  });
+}
+export async function saveCommission(fd: FormData): Promise<Result> {
+  const s = await admin();
+  return guard(async () => {
+    const pct = (k: string, min: number, max: number, error: string) => {
+      const v = toLatinDigits(str(fd, k));
+      if (!/^\d{1,3}(\.\d{1,2})?$/.test(v) || Number(v) < min || Number(v) > max) throw new UserError(error);
+      return String(new D(v));
+    };
+    const salePct = pct("salePct", 1, 3, "عمولة البيع بين 1% و3%.");
+    const reservePct = pct("reservePct", 0, 90, "نسبة الاحتياطي بين 0% و90%.");
+    const [rentMonths, rentPayer] = [str(fd, "rentMonths"), str(fd, "rentPayer")];
+    if (!(rentMonths in RENT_MONTHS) || !(rentPayer in RENT_PAYER)) throw new UserError("اختر عمولة الإيجار ومن يدفعها.");
+    await setSetting("commission", { salePct, rentMonths, rentPayer: rentPayer as RentPayer });
+    await setSetting("finance", { reservePct });
+    await audit(s.userId, "settings.commission", "setting", "commission", { salePct, rentMonths, rentPayer, reservePct });
+    return { ok: true, message: "حُفظت. الصياغة في الموقع تغيرت، والفواتير السابقة كما هي." };
   });
 }
 export async function saveContact(fd: FormData): Promise<Result> {

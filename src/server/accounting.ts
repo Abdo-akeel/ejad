@@ -1,12 +1,12 @@
 import "server-only";
-import { D, db, UserError, type Dec, type Tx } from "./db";
+import { D, db, UserError, type Dec, type Prisma, type Tx } from "./db";
 import { audit } from "./audit";
-import { rateOf } from "./settings";
-import { tripoliToday } from "@/lib/format";
+import { feature, getSetting, rateOf } from "./settings";
+import { money, tripoliToday } from "@/lib/format";
 import type { EntrySource } from "@/generated/prisma/enums";
 
 /** أكواد الحسابات التي يعتمد عليها النظام (الشجرة في prisma/seed.ts) */
-export const ACC = { receivable: "1200", searchFees: "2100", commission: "4100", feeRevenue: "4200", fxGain: "4900", fxLoss: "5900" } as const;
+export const ACC = { receivable: "1200", searchFees: "2100", commission: "4100", feeRevenue: "4200", fxGain: "4900", fxLoss: "5900", partnerExpense: "5100", partnerPayable: "2200", accrued: "2300", retained: "3800", reserve: "3900" } as const;
 
 export type LineInput = { accountId?: string; code?: string; currency?: string; fx?: Dec | string | number; debit?: Dec | string | number; credit?: Dec | string | number; memo?: string };
 type EntryInput = { date: string; description: string; source: EntrySource; userId: string; lines: LineInput[]; reversalOfId?: string };
@@ -40,7 +40,7 @@ export async function postEntry(tx: Tx, e: EntryInput) {
   await lock(tx);
   const date = day(e.date);
   if (e.date > tripoliToday()) throw new UserError("لا يمكن ترحيل قيد بتاريخ مستقبلي.");
-  const closed = await tx.settlement.findFirst({ orderBy: { periodEnd: "desc" } });
+  const closed = (await feature("periodClosing", tx)) ? await tx.settlement.findFirst({ orderBy: { periodEnd: "desc" } }) : null;
   if (closed && date <= closed.periodEnd) throw new UserError("هذه الفترة مقفلة بعد توزيع أرباحها. استخدم تاريخاً أحدث.");
   if (!e.description.trim()) throw new UserError("اكتب وصف القيد.");
 
@@ -87,41 +87,67 @@ export const manualEntry = (userId: string, i: { date: string; description: stri
     return e;
   });
 
-export const issueInvoice = (
-  userId: string,
-  i: { type: "search_fee"; requestId: string; amount: string; currency: string } | { type: "commission"; requestId: string; dealAmount: string; pct: string; currency: string },
-) =>
+type InvoiceInput =
+  | { type: "search_fee"; requestId: string; amount: string; currency: string; deductFromCommission?: boolean }
+  | { type: "commission"; requestId: string; dealAmount: string; pct?: string; months?: string; currency: string; partnerShare?: string; partnerOfficeId?: string };
+
+/**
+ * فاتورة العمولة: البيع بنسبة من الصفقة، والإيجار بعدد أشهر من الإيجار الشهري.
+ * حصة المكتب الشريك تُسجل في القيد نفسه، وأمانة العميل المدفوعة تُخصم فور الإصدار.
+ */
+export const issueInvoice = (userId: string, i: InvoiceInput) =>
   inTx(async (tx) => {
-    const req = await tx.buyerRequest.findUniqueOrThrow({ where: { id: i.requestId }, include: { buyer: true } });
+    const req = await tx.buyerRequest.findUniqueOrThrow({ where: { id: i.requestId } });
     const fx = await rateOf(i.currency, tx);
-    let amount: Dec;
-    let dealAmount: Dec | undefined;
-    let commissionPct: Dec | undefined;
-    if (i.type === "commission") {
-      dealAmount = parseAmount(i.dealAmount);
-      commissionPct = parseAmount(i.pct);
-      if (commissionPct.lt(1) || commissionPct.gt(3)) throw new UserError("العمولة بين 1% و3%.");
-      if (await tx.invoice.findFirst({ where: { requestId: req.id, type: "commission", status: { not: "void" } } })) throw new UserError("لهذا الطلب فاتورة عمولة قائمة.");
-      amount = r3(dealAmount.mul(commissionPct).div(100));
-    } else amount = parseAmount(i.amount);
-    const description = i.type === "commission" ? `عمولة ${commissionPct}% عن الطلب ${req.trackingCode}` : `رسوم بحث للطلب ${req.trackingCode}`;
-    const entry = await postEntry(tx, {
-      date: tripoliToday(),
-      description,
-      source: "invoice",
-      userId,
-      lines: [
+    if (i.type === "search_fee") {
+      const amount = parseAmount(i.amount);
+      return post(tx, userId, { type: "search_fee", requestId: req.id, description: `رسوم بحث للطلب ${req.trackingCode}`, amount, currency: i.currency, fxRateSnapshot: fx, feeState: "held", deductFromCommission: i.deductFromCommission ?? true }, [
         { code: ACC.receivable, currency: i.currency, fx, debit: amount },
-        { code: i.type === "commission" ? ACC.commission : ACC.searchFees, currency: i.currency, fx, credit: amount },
+        { code: ACC.searchFees, currency: i.currency, fx, credit: amount },
+      ]);
+    }
+
+    if (await tx.invoice.findFirst({ where: { requestId: req.id, type: "commission", status: { not: "void" } } })) throw new UserError("لهذا الطلب فاتورة عمولة قائمة.");
+    const dealAmount = parseAmount(i.dealAmount);
+    const rent = req.purpose === "rent";
+    const commissionMonths = rent ? parseAmount(i.months ?? "") : null;
+    const commissionPct = rent ? null : parseAmount(i.pct ?? "");
+    if (commissionPct && (commissionPct.lt(1) || commissionPct.gt(3))) throw new UserError("عمولة البيع بين 1% و3%.");
+    if (commissionMonths?.gt(2)) throw new UserError("عمولة الإيجار شهران على الأكثر.");
+    const amount = r3(commissionPct ? dealAmount.mul(commissionPct).div(100) : dealAmount.mul(commissionMonths!));
+    const share = i.partnerShare?.trim() && !/^0*(\.0*)?$/.test(i.partnerShare.trim()) ? parseAmount(i.partnerShare) : ZERO;
+    if (share.gt(amount)) throw new UserError("حصة المكتب أكبر من العمولة.");
+    const office = share.isZero() ? null : await tx.office.findUnique({ where: { id: i.partnerOfficeId ?? "" } });
+    if (!share.isZero() && !office) throw new UserError("اختر المكتب الشريك صاحب الحصة.");
+    const line = { currency: i.currency, fx };
+    const inv = await post(
+      tx,
+      userId,
+      { type: "commission", requestId: req.id, description: `عمولة ${commissionPct ? `${commissionPct}%` : `إيجار ${commissionMonths} شهر`} عن الطلب ${req.trackingCode}`, dealAmount, commissionPct, commissionMonths, amount, currency: i.currency, fxRateSnapshot: fx, partnerAgencyCommissionShare: share, partnerOfficeId: office?.id },
+      [
+        { code: ACC.receivable, ...line, debit: amount },
+        { code: ACC.commission, ...line, credit: amount },
+        ...(office ? [{ code: ACC.partnerExpense, ...line, debit: share, memo: office.name }, { code: ACC.partnerPayable, ...line, credit: share, memo: office.name }] : []),
       ],
-    });
-    const inv = await tx.invoice.create({
-      data: { type: i.type, requestId: req.id, description, dealAmount, commissionPct, amount, currency: i.currency, fxRateSnapshot: fx, feeState: i.type === "search_fee" ? "held" : null, entryId: entry.id },
-    });
-    await audit(userId, "invoice.issue", "invoice", inv.id, { amount: amount.toString(), currency: i.currency }, tx);
-    return inv;
+    );
+    const fees = await tx.invoice.findMany({ where: { requestId: req.id, type: "search_fee", status: "paid", feeState: "held", deductFromCommission: true, currency: i.currency }, orderBy: { number: "asc" } });
+    for (const f of fees) {
+      const fee = await lockInvoice(tx, f.id);
+      const com = await lockInvoice(tx, inv.id);
+      // أمانة أكبر من المتبقي تبقى أمانة وتُسوّى يدوياً
+      if (fee.feeState === "held" && fee.amount.lte(com.amount.sub(com.paid))) await deductFee(tx, userId, fee, com);
+    }
+    return tx.invoice.findUniqueOrThrow({ where: { id: inv.id } });
   });
 
+async function post(tx: Tx, userId: string, data: Omit<Prisma.InvoiceUncheckedCreateInput, "entryId">, lines: LineInput[]) {
+  const entry = await postEntry(tx, { date: tripoliToday(), description: data.description, source: "invoice", userId, lines });
+  const inv = await tx.invoice.create({ data: { ...data, entryId: entry.id } });
+  await audit(userId, "invoice.issue", "invoice", inv.id, { amount: String(data.amount), currency: data.currency }, tx);
+  return inv;
+}
+
+type Locked = Awaited<ReturnType<typeof lockInvoice>>;
 async function lockInvoice(tx: Tx, id: string) {
   await tx.$queryRaw`SELECT id FROM invoices WHERE id = ${id} FOR UPDATE`;
   return tx.invoice.findUniqueOrThrow({ where: { id }, include: { request: { include: { buyer: true } } } });
@@ -189,6 +215,23 @@ export const createVoucher = (userId: string, i: { kind: "receipt" | "payment"; 
     return v;
   });
 
+/** يقفل أمانة العميل في فاتورة العمولة، ويحفظ قيد الخصم حتى يمكن عكسه مع الفاتورة */
+async function deductFee(tx: Tx, userId: string, fee: Locked, c: Locked) {
+  const { amount, currency, fxRateSnapshot: fx } = fee;
+  const diff = r3(amount.mul(fx)).sub(r3(amount.mul(c.fxRateSnapshot)));
+  const entry = await postEntry(tx, {
+    date: tripoliToday(),
+    description: `خصم أمانة العميل (فاتورة ${fee.number}) من العمولة: فاتورة ${c.number}`,
+    source: "search_fee",
+    userId,
+    lines: [{ code: ACC.searchFees, currency, fx, debit: amount }, { code: ACC.receivable, currency, fx: c.fxRateSnapshot, credit: amount }, ...fxLine(diff)],
+  });
+  const paid = c.paid.add(amount);
+  await tx.invoice.update({ where: { id: c.id }, data: { paid, status: statusFor(paid, c.amount) } });
+  await tx.invoice.update({ where: { id: fee.id }, data: { feeState: "deducted", appliedToId: c.id, feeEntryId: entry.id } });
+  await audit(userId, "search_fee.deducted", "invoice", fee.id, { commission: c.number }, tx);
+}
+
 /** رسوم البحث المدفوعة أمانة: تُخصم من العمولة، أو تُعاد للعميل، أو تُثبّت إيراداً */
 export const settleSearchFee = (userId: string, i: { invoiceId: string; action: "deducted" | "refunded" | "recognized"; cashAccountId?: string }) =>
   inTx(async (tx) => {
@@ -197,26 +240,23 @@ export const settleSearchFee = (userId: string, i: { invoiceId: string; action: 
     if (fee.status !== "paid") throw new UserError("حصّل الرسوم كاملة قبل تسويتها.");
     const { amount, currency, fxRateSnapshot: fx0 } = fee;
     const debit: LineInput = { code: ACC.searchFees, currency, fx: fx0, debit: amount };
-    const post = (description: string, source: EntrySource, lines: LineInput[]) => postEntry(tx, { date: tripoliToday(), description, source, userId, lines });
 
-    if (i.action === "recognized") await post(`تثبيت رسوم البحث إيراداً: فاتورة ${fee.number}`, "search_fee", [debit, { code: ACC.feeRevenue, currency, fx: fx0, credit: amount }]);
-    else if (i.action === "deducted") {
+    if (i.action === "recognized") await postEntry(tx, { date: tripoliToday(), description: `تحويل أمانة العميل إلى إيراد رسوم بحث: فاتورة ${fee.number}`, source: "search_fee", userId, lines: [debit, { code: ACC.feeRevenue, currency, fx: fx0, credit: amount }] });
+    if (i.action === "deducted") {
       const com = await tx.invoice.findFirst({ where: { requestId: fee.requestId, type: "commission", status: { in: ["issued", "partial"] } } });
       if (!com) throw new UserError("أصدر فاتورة العمولة أولاً ثم اخصم الرسوم منها.");
       const c = await lockInvoice(tx, com.id);
       if (c.currency !== currency) throw new UserError("عملة العمولة تختلف عن عملة الرسوم. أعد الرسوم للعميل بدلاً من خصمها.");
       if (amount.gt(c.amount.sub(c.paid))) throw new UserError("الرسوم أكبر من المتبقي على العمولة.");
-      const diff = r3(amount.mul(fx0)).sub(r3(amount.mul(c.fxRateSnapshot)));
-      await post(`خصم رسوم البحث من العمولة: فاتورة ${c.number}`, "search_fee", [debit, { code: ACC.receivable, currency, fx: c.fxRateSnapshot, credit: amount }, ...fxLine(diff)]);
-      const paid = c.paid.add(amount);
-      await tx.invoice.update({ where: { id: c.id }, data: { paid, status: statusFor(paid, c.amount) } });
-    } else {
+      return deductFee(tx, userId, fee, c);
+    }
+    if (i.action === "refunded") {
       const cash = await tx.account.findUnique({ where: { id: i.cashAccountId ?? "" } });
       if (!cash?.isCash) throw new UserError("اختر الخزينة أو المصرف الذي تُعاد منه الرسوم.");
       const fx = await rateOf(currency, tx);
       const diff = r3(amount.mul(fx0)).sub(r3(amount.mul(fx)));
       const description = `إعادة رسوم البحث: فاتورة ${fee.number}`;
-      const entry = await post(description, "payment", [debit, { accountId: cash.id, currency, fx, credit: amount }, ...fxLine(diff)]);
+      const entry = await postEntry(tx, { date: tripoliToday(), description, source: "payment", userId, lines: [debit, { accountId: cash.id, currency, fx, credit: amount }, ...fxLine(diff)] });
       const counter = await tx.account.findUniqueOrThrow({ where: { code: ACC.searchFees } });
       await tx.voucher.create({
         data: { kind: "payment", date: entry.date, party: fee.request.buyer.name, description, amount, currency, fxRateSnapshot: fx, cashAccountId: cash.id, counterAccountId: counter.id, invoiceId: fee.id, entryId: entry.id },
@@ -224,6 +264,16 @@ export const settleSearchFee = (userId: string, i: { invoiceId: string; action: 
     }
     await tx.invoice.update({ where: { id: fee.id }, data: { feeState: i.action } });
     await audit(userId, `search_fee.${i.action}`, "invoice", fee.id, undefined, tx);
+  });
+
+const postReversal = (tx: Tx, userId: string, e: Prisma.JournalEntryGetPayload<{ include: { lines: true } }>) =>
+  postEntry(tx, {
+    date: tripoliToday(),
+    description: `عكس القيد رقم ${e.number}: ${e.description}`,
+    source: "reversal",
+    userId,
+    reversalOfId: e.id,
+    lines: e.lines.map((l) => ({ accountId: l.accountId, currency: l.currency, fx: l.fxRateSnapshot, debit: l.credit, credit: l.debit })),
   });
 
 /** القيد لا يُحذف: يُعكس بقيد مقابل، مع إعادة حالة الفاتورة المرتبطة */
@@ -235,7 +285,14 @@ export const reverseEntry = (userId: string, entryId: string) =>
     if (e.source === "settlement" || e.source === "search_fee") throw new UserError("هذا النوع من القيود لا يُعكس. صحّحه بقيد يدوي.");
     if (e.invoice) {
       const inv = await lockInvoice(tx, e.invoice.id);
-      if (!inv.paid.isZero()) throw new UserError("اعكس إيصالات الفاتورة أولاً.");
+      // الأمانات المخصومة آلياً تعود أمانات مع عكس فاتورة العمولة
+      const fees = await tx.invoice.findMany({ where: { appliedToId: inv.id, feeState: "deducted", feeEntryId: { not: null } }, include: { feeEntry: { include: { lines: true } } } });
+      if (!inv.paid.eq(fees.reduce((s, f) => s.add(f.amount), ZERO))) throw new UserError("اعكس إيصالات الفاتورة أولاً.");
+      for (const f of fees) {
+        await postReversal(tx, userId, f.feeEntry!);
+        await tx.invoice.update({ where: { id: f.id }, data: { feeState: "held", appliedToId: null, feeEntryId: null } });
+      }
+      if (fees.length) await tx.invoice.update({ where: { id: inv.id }, data: { paid: ZERO } });
       await tx.invoice.update({ where: { id: inv.id }, data: { status: "void", feeState: null } });
     }
     if (e.voucher?.invoiceId) {
@@ -245,14 +302,7 @@ export const reverseEntry = (userId: string, entryId: string) =>
       const paid = inv.paid.sub(e.voucher.amount);
       await tx.invoice.update({ where: { id: inv.id }, data: { paid, status: statusFor(paid, inv.amount) } });
     }
-    const rev = await postEntry(tx, {
-      date: tripoliToday(),
-      description: `عكس القيد رقم ${e.number}: ${e.description}`,
-      source: "reversal",
-      userId,
-      reversalOfId: e.id,
-      lines: e.lines.map((l) => ({ accountId: l.accountId, currency: l.currency, fx: l.fxRateSnapshot, debit: l.credit, credit: l.debit })),
-    });
+    const rev = await postReversal(tx, userId, e);
     await audit(userId, "entry.reverse", "journal_entry", e.id, undefined, tx);
     return rev;
   });
@@ -283,26 +333,85 @@ export function splitShares(net: Dec, partners: { id: string; percent: Dec }[]) 
   });
 }
 
+const positive = (d: Dec) => (d.gt(0) ? d : ZERO);
+
+/**
+ * الكاش الذي يجوز توزيعه الآن: النقد في الخزينة والمصارف، ناقص ما هو لغير الشريكين أو محجوز.
+ * رسوم البحث غير المحصّلة لا تُطرح لأنها لم تدخل الخزينة أصلاً.
+ * newReserve احتياطي التوزيع الجاري: يُحجز نقده قبل القسمة، وإلا بقي رقماً في الدفتر بلا كاش.
+ */
+export async function distributableCash(tx: Tx = db, newReserve: Dec = ZERO) {
+  const partners = await tx.partner.findMany({ select: { accountId: true } });
+  const partnerIds = partners.map((p) => p.accountId);
+  const accounts = await tx.account.findMany({ where: { OR: [{ isCash: true }, { code: { in: [ACC.partnerPayable, ACC.accrued, ACC.reserve] } }, { id: { in: partnerIds } }] }, orderBy: { code: "asc" } });
+  const sums = await tx.journalLine.groupBy({ by: ["accountId"], where: { accountId: { in: accounts.map((a) => a.id) } }, _sum: { debitBase: true, creditBase: true } });
+  const credit = (id: string) => {
+    const s = sums.find((x) => x.accountId === id)?._sum;
+    return (s?.creditBase ?? ZERO).sub(s?.debitBase ?? ZERO);
+  };
+  const owed = (code: string) => positive(accounts.filter((a) => a.code === code).reduce((s, a) => s.add(credit(a.id)), ZERO));
+  const cash = accounts.filter((a) => a.isCash).map((a) => ({ id: a.id, name: a.name, balance: credit(a.id).neg() }));
+  const held = await tx.invoice.findMany({ where: { type: "search_fee", feeState: "held", status: { in: ["partial", "paid"] } }, select: { paid: true, fxRateSnapshot: true } });
+  const holds = [
+    { name: "أمانات العملاء (رسوم البحث)", amount: held.reduce((s, f) => s.add(r3(f.paid.mul(f.fxRateSnapshot))), ZERO) },
+    { name: "مستحقات المكاتب الشريكة", amount: owed(ACC.partnerPayable) },
+    { name: "مصروفات مستحقة", amount: owed(ACC.accrued) },
+    { name: "احتياطي التشغيل والإعلانات السابق", amount: owed(ACC.reserve) },
+    { name: "احتياطي هذا التوزيع", amount: newReserve },
+    { name: "أرباح وُزّعت ولم يسحبها الشريكان", amount: partnerIds.reduce((s, id) => s.add(positive(credit(id))), ZERO) },
+  ];
+  const total = cash.reduce((s, c) => s.add(c.balance), ZERO);
+  return { cash, holds, total, available: positive(holds.reduce((s, h) => s.sub(h.amount), total)) };
+}
+
+/**
+ * pool هو أقصى ما يسمح به الدفتر: صافي الفترة بعد الاحتياطي، مع ما لم يُوزّع من قبل.
+ * والمقترح هو الأقل بينه وبين الكاش المتاح. الخسارة تُحمّل كاملة على الشريكين.
+ */
 export async function settlementPreview(periodEnd: string, tx: Tx = db) {
   const rows = await plBalances(tx, day(periodEnd));
   const net = rows.reduce((s, r) => s.add(r.balance), ZERO);
+  const reservePct = new D((await getSetting("finance", tx)).reservePct);
+  const reserve = r3(positive(net).mul(reservePct).div(100));
+  const kept = await tx.journalLine.aggregate({ where: { account: { code: ACC.retained } }, _sum: { debitBase: true, creditBase: true } });
+  const retained = (kept._sum.creditBase ?? ZERO).sub(kept._sum.debitBase ?? ZERO);
+  const pool = net.sub(reserve).add(retained);
+  const cash = await distributableCash(tx, reserve);
+  const amount = pool.gt(0) ? D.min(pool, cash.available) : pool;
+  return { rows, net, reservePct, reserve, retained, pool, cash, amount, shares: await sharesOf(tx, amount) };
+}
+async function sharesOf(tx: Tx, amount: Dec) {
   const partners = await tx.partner.findMany({ orderBy: { name: "desc" } });
-  const shares = splitShares(net, partners.map((p) => ({ id: p.id, percent: p.sharePercent })));
-  return { rows, net, shares: shares.map((s) => ({ ...s, partner: partners.find((p) => p.id === s.partnerId)! })) };
+  return splitShares(amount, partners.map((p) => ({ id: p.id, percent: p.sharePercent }))).map((s) => ({ ...s, partner: partners.find((p) => p.id === s.partnerId)! }));
 }
 
-export const settle = (userId: string, periodEnd: string) =>
+/** amount الفارغ يعني المبلغ المقترح. ما يبقى من الربح يذهب إلى «أرباح غير موزعة» ويدخل في التوزيع التالي */
+export const settle = (userId: string, periodEnd: string, asked?: string) =>
   inTx(async (tx) => {
     await lock(tx);
-    const { rows, net, shares } = await settlementPreview(periodEnd, tx);
-    if (!rows.length) throw new UserError("لا توجد إيرادات أو مصروفات غير موزعة حتى هذا التاريخ.");
-    const side = (accountId: string, v: Dec): LineInput => ({ accountId, currency: "LYD", fx: 1, ...(v.gt(0) ? { debit: v } : { credit: v.abs() }) });
-    const lines = [...rows.map((r) => side(r.account.id, r.balance)), ...shares.filter((s) => !s.amount.isZero()).map((s) => side(s.partner.accountId, s.amount.neg()))];
-    const entry = await postEntry(tx, { date: periodEnd, description: `توزيع صافي ${net.lt(0) ? "الخسارة" : "الربح"} حتى ${periodEnd}`, source: "settlement", userId, lines });
+    const p = await settlementPreview(periodEnd, tx);
+    const { net, reserve, reservePct, retained, pool, cash } = p;
+    if (!p.rows.length && retained.isZero()) throw new UserError("لا توجد أرباح أو خسائر غير موزعة حتى هذا التاريخ.");
+    const amount = pool.gt(0) && asked?.trim() ? parseAmount(asked) : p.amount;
+    if (pool.gt(0)) {
+      if (cash.available.lte(0)) throw new UserError("لا يوجد كاش متاح للتوزيع. حصّل الفواتير المفتوحة أولاً.");
+      if (amount.gt(cash.available)) throw new UserError(`المبلغ ${money(String(amount))} أكبر من الكاش الفعلي المتاح للتوزيع، وهو ${money(String(cash.available))}.`);
+      if (amount.gt(pool)) throw new UserError(`المبلغ أكبر من الربح القابل للتوزيع، وهو ${money(String(pool))}.`);
+    }
+    const shares = await sharesOf(tx, amount);
+    const left = net.sub(reserve).sub(amount);
+    const side = (to: { accountId: string } | { code: string }, v: Dec): LineInput => ({ ...to, currency: "LYD", fx: 1, ...(v.gt(0) ? { debit: v } : { credit: v.abs() }) });
+    const lines = [
+      ...p.rows.map((r) => side({ accountId: r.account.id }, r.balance)),
+      side({ code: ACC.reserve }, reserve.neg()),
+      side({ code: ACC.retained }, left.neg()),
+      ...shares.map((s) => side({ accountId: s.partner.accountId }, s.amount.neg())),
+    ].filter((l) => !new D(l.debit ?? l.credit ?? 0).isZero());
+    const entry = await postEntry(tx, { date: periodEnd, description: `توزيع ${amount.lt(0) ? "الخسارة" : "الربح"} حتى ${periodEnd}`, source: "settlement", userId, lines });
     const s = await tx.settlement.create({
-      data: { periodEnd: day(periodEnd), netBase: net, entryId: entry.id, shares: { create: shares.map(({ partnerId, percent, amount }) => ({ partnerId, percent, amount })) } },
+      data: { periodEnd: day(periodEnd), netBase: net, reservePercent: reservePct, reserveBase: reserve, distributedBase: amount, cashAvailableBase: cash.available, entryId: entry.id, shares: { create: shares.map(({ partnerId, percent, amount }) => ({ partnerId, percent, amount })) } },
     });
-    await audit(userId, "settlement.create", "settlement", s.id, { net: net.toString() }, tx);
+    await audit(userId, "settlement.create", "settlement", s.id, { net: net.toString(), reserve: reserve.toString(), distributed: amount.toString() }, tx);
     return s;
   });
 

@@ -1,18 +1,20 @@
 import Link from "next/link";
-import { closeViewing, confirmViewing, notifyOfficeViewing } from "@/app/actions/admin";
+import { askOfficeApproval, closeViewing, confirmViewing, notifyOfficeViewing, proposeViewing } from "@/app/actions/admin";
 import { ActionForm } from "@/components/form";
 import { Badge, Card, Empty, Field, Num, PageHead } from "@/components/ui";
 import { requireRole } from "@/server/auth";
 import { db } from "@/server/db";
+import { waReady } from "@/server/whatsapp";
 import { ago, fmtDateTime } from "@/lib/format";
 import { VIEWING } from "@/lib/labels";
 
 export default async function Viewings() {
   await requireRole("admin");
   const select = { id: true, status: true, scheduledAt: true, note: true, createdAt: true, requestId: true, propertyId: true, property: { select: { code: true, area: { select: { name: true } }, city: { select: { name: true } }, office: { select: { name: true } } } }, request: { select: { buyer: { select: { name: true, phone: true } } } } } as const;
-  const [open, past] = await Promise.all([
-    db.viewing.findMany({ where: { status: { in: ["requested", "confirmed"] } }, orderBy: [{ scheduledAt: { sort: "asc", nulls: "first" } }, { createdAt: "asc" }], select }),
+  const [open, past, waApi] = await Promise.all([
+    db.viewing.findMany({ where: { status: { in: ["requested", "awaiting_owner_approval", "confirmed"] } }, orderBy: [{ scheduledAt: { sort: "asc", nulls: "first" } }, { createdAt: "asc" }], select }),
     db.viewing.findMany({ where: { status: { in: ["done", "cancelled"] } }, orderBy: { createdAt: "desc" }, take: 30, select }),
+    waReady(),
   ]);
   return (
     <>
@@ -27,7 +29,7 @@ export default async function Viewings() {
                 {v.request.buyer.name}
               </Link>
             }
-            action={<Badge tone={v.status === "requested" ? "alert" : "olive"}>{VIEWING[v.status]}</Badge>}
+            action={<Badge tone={v.status === "confirmed" ? "olive" : "alert"}>{VIEWING[v.status]}</Badge>}
           >
             <p>
               <Link href={`/admin/properties/${v.propertyId}`} className="link">
@@ -42,8 +44,15 @@ export default async function Viewings() {
               {v.scheduledAt ? <b className="block">{fmtDateTime(v.scheduledAt)}</b> : <span className="text-muted">، طُلبت {ago(v.createdAt)}</span>}
             </p>
             {v.note && <p className="text-sm text-muted">{v.note}</p>}
-            <ActionForm action={confirmViewing.bind(null, v.id)} submit={v.status === "requested" ? "تأكيد الموعد وإبلاغ العميل" : "تغيير الموعد"} tone={v.status === "requested" ? "btn-primary" : "btn-ghost"} className="mt-3 grid gap-3">
-              <Field label="الموعد">
+            {v.status === "awaiting_owner_approval" && (
+              <div className="mt-3 grid gap-2 rounded-lg bg-warm p-3">
+                <p className="text-sm">خذ موافقة {v.property.office ? "المكتب" : "المالك، ورقمه في صفحة العقار"} على الموعد، ثم أكّده للعميل.</p>
+                {v.property.office && <ActionForm action={askOfficeApproval.bind(null, v.id)} submit="طلب موافقة المكتب بواتساب" pendingText="…" tone="btn-ghost" small whatsapp={!waApi} className="grid gap-2" />}
+                <ActionForm action={confirmViewing.bind(null, v.id)} submit="وافق: أكّد الموعد وأبلغ العميل" pendingText="…" whatsapp={!waApi} className="grid gap-2" />
+              </div>
+            )}
+            <ActionForm action={proposeViewing.bind(null, v.id)} submit={v.status === "requested" ? "حفظ الموعد وطلب الموافقة" : "تغيير الموعد وطلب الموافقة"} tone={v.status === "requested" ? "btn-primary" : "btn-ghost"} className="mt-3 grid gap-3">
+              <Field label={v.status === "requested" ? "الموعد المقترح" : "موعد آخر"}>
                 <input type="datetime-local" name="at" required className="field" />
               </Field>
               <Field label="ملاحظة داخلية">
@@ -51,7 +60,7 @@ export default async function Viewings() {
               </Field>
             </ActionForm>
             <div className="mt-3 flex flex-wrap items-start gap-2 border-t border-sand pt-3">
-              {v.status === "confirmed" && v.property.office && <ActionForm action={notifyOfficeViewing.bind(null, v.id)} submit="إبلاغ المكتب" pendingText="…" tone="btn-ghost" small className="grid gap-2" />}
+              {v.status === "confirmed" && v.property.office && <ActionForm action={notifyOfficeViewing.bind(null, v.id)} submit="إبلاغ المكتب" pendingText="…" tone="btn-ghost" small whatsapp={!waApi} className="grid gap-2" />}
               {v.status === "confirmed" && <ActionForm action={closeViewing.bind(null, v.id, "done")} submit="تمت المعاينة" pendingText="…" tone="btn-ghost" small className="grid gap-2" />}
               <ActionForm action={closeViewing.bind(null, v.id, "cancelled")} submit="إلغاء المعاينة" confirm="تأكيد الإلغاء" pendingText="…" tone="btn-ghost" small className="grid gap-2" />
             </div>

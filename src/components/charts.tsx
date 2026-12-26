@@ -9,7 +9,7 @@ const fmt = (v: unknown) => new Intl.NumberFormat("en-US", { maximumFractionDigi
 
 type Row = { name: string } & Record<string, string | number>;
 /** أعمدة أفقية: الأسماء العربية طويلة، فتُكتب في عمود الأسماء كاملة */
-export function Bars({ data, series, label, names: title = {} }: { data: Row[]; series: string[]; label: string; names?: Record<string, string> }) {
+export function Bars({ data, series, label, names: title = {}, unit }: { data: Row[]; series: string[]; label: string; names?: Record<string, string>; unit?: string }) {
   const height = data.length * (series.length * 20 + 22) + (series.length > 1 ? 44 : 12);
   const names = Math.min(150, Math.max(...data.map((d) => d.name.length)) * 7.5 + 12);
   return (
@@ -19,7 +19,7 @@ export function Bars({ data, series, label, names: title = {} }: { data: Row[]; 
           <BarChart data={data} layout="vertical" margin={{ top: 4, right: 0, left: 44, bottom: 0 }} barGap={2} barCategoryGap={10}>
             <XAxis type="number" reversed hide domain={[0, "dataMax"]} />
             <YAxis type="category" dataKey="name" orientation="right" width={names} axisLine={{ stroke: "#d8cec0" }} tickLine={false} tick={<Tick />} interval={0} />
-            <Tooltip cursor={{ fill: "#f7f4ee" }} formatter={(v) => fmt(v)} contentStyle={{ direction: "rtl", borderRadius: 8, borderColor: "#d8cec0", color: INK, fontFamily: "inherit" }} itemStyle={{ color: INK }} />
+            <Tooltip cursor={{ fill: "#f7f4ee" }} formatter={(v) => (unit ? `${fmt(v)} ${unit}` : fmt(v))} contentStyle={{ direction: "rtl", borderRadius: 8, borderColor: "#d8cec0", color: INK, fontFamily: "inherit" }} itemStyle={{ color: INK }} />
             {series.length > 1 && <Legend verticalAlign="top" align="right" iconType="square" iconSize={10} formatter={(v) => <span style={{ color: INK, marginInline: 6 }}>{v}</span>} />}
             {/* المحور معكوس لليمين، فطرف العمود في Recharts هو right */}
             {series.map((s, i) => (
@@ -47,7 +47,7 @@ export function Bars({ data, series, label, names: title = {} }: { data: Row[]; 
                 <td>{d.name}</td>
                 {series.map((s) => (
                   <td key={s}>
-                    <bdi className="num">{fmt(d[s])}</bdi>
+                    <bdi className="num">{fmt(d[s])}</bdi>{unit && ` ${unit}`}
                   </td>
                 ))}
               </tr>
