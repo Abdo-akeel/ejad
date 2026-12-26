@@ -7,3 +7,5 @@ storage/*
 src/generated
 next-env.d.ts
 *.tsbuildinfo
+.wrangler
+.dev.vars*
